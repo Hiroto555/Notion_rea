@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Table2,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import type {
@@ -56,6 +57,14 @@ import {
   computeColumnAggregation,
   type ColumnAggregation,
 } from "./table-summary";
+import {
+  evaluateFormula,
+  formatFormulaResult,
+  loadFormulaColumns,
+  saveFormulaColumns,
+  type FormulaColumnDef,
+} from "./formula-engine";
+import { mapCsvToRecords, toCreateRecordInput } from "./csv-import";
 import { FilterBuilder } from "./FilterBuilder";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
@@ -684,6 +693,14 @@ function EditableDatabasePresentation({
   const [aggregations, setAggregations] = useState<
     Record<string, ColumnAggregation>
   >({});
+  const [formulaColumns, setFormulaColumns] = useState<FormulaColumnDef[]>(() =>
+    loadFormulaColumns(databaseId),
+  );
+  const [formulaForm, setFormulaForm] = useState(false);
+  const [formulaName, setFormulaName] = useState("");
+  const [formulaExpr, setFormulaExpr] = useState("");
+  const [importingCsv, setImportingCsv] = useState(false);
+  const csvInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [failedEdits, setFailedEdits] = useState<
@@ -1245,6 +1262,23 @@ function EditableDatabasePresentation({
                 {property.name}
               </th>
             ))}
+            {formulaColumns.map((fc) => (
+              <th scope="col" key={fc.id} className="r3-formula-th" title={fc.expression}>
+                <span className="r3-formula-badge">fx</span> {fc.name}
+                <button
+                  type="button"
+                  className="r3-formula-remove"
+                  aria-label={`計算列 ${fc.name} を削除`}
+                  onClick={() => {
+                    const next = formulaColumns.filter((item) => item.id !== fc.id);
+                    setFormulaColumns(next);
+                    saveFormulaColumns(databaseId, next);
+                  }}
+                >
+                  ×
+                </button>
+              </th>
+            ))}
             <th scope="col" aria-label="操作" />
           </tr>
         </thead>
@@ -1302,6 +1336,22 @@ function EditableDatabasePresentation({
                   />
                 </td>
               ))}
+              {formulaColumns.map((fc) => {
+                const evaluated = evaluateFormula(
+                  fc.expression,
+                  display.settings.properties,
+                  record,
+                );
+                return (
+                  <td
+                    key={fc.id}
+                    className={"r3-formula-cell" + (evaluated.ok ? "" : " is-error")}
+                    title={fc.expression}
+                  >
+                    {formatFormulaResult(evaluated)}
+                  </td>
+                );
+              })}
               <td className="r3-row-actions">
                 <button
                   type="button"
@@ -1371,6 +1421,11 @@ function EditableDatabasePresentation({
                   </td>
                 );
               })}
+              {formulaColumns.map((fc) => (
+                <td key={fc.id} className="r3-formula-footer">
+                  fx
+                </td>
+              ))}
               <td />
             </tr>
           </tfoot>
@@ -1758,7 +1813,54 @@ function EditableDatabasePresentation({
           }}
         >
           <Download size={14} aria-hidden="true" />
-          CSV
+          CSV出力
+        </button>
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={async (event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            setImportingCsv(true);
+            setError(null);
+            try {
+              const text = await file.text();
+              const parsed = mapCsvToRecords(text, display.settings.properties);
+              if (parsed.length === 0) {
+                setNotice("取り込めるデータ行がありませんでした。");
+                return;
+              }
+              let imported = 0;
+              for (const row of parsed) {
+                const created = await callbacks.createRecord(toCreateRecordInput(row));
+                if (created) imported++;
+              }
+              setNotice(`CSVから ${imported} 件のレコードを取り込みました`);
+            } catch (err) {
+              setError(ui.errorMessage(err));
+            } finally {
+              setImportingCsv(false);
+            }
+          }}
+        />
+        <button
+          type="button"
+          disabled={importingCsv || creating}
+          title="CSVファイルからレコードを一括取り込み"
+          onClick={() => csvInputRef.current?.click()}
+        >
+          <Upload size={14} aria-hidden="true" />
+          {importingCsv ? "取込中…" : "CSV取込"}
+        </button>
+        <button
+          type="button"
+          title="式で値を自動計算する計算列を追加"
+          onClick={() => setFormulaForm((open) => !open)}
+        >
+          fx 計算列
         </button>
         <button type="button" onClick={() => setPropertyForm((open) => !open)}>
           ＋ プロパティ
@@ -2063,6 +2165,57 @@ function EditableDatabasePresentation({
             onClick={() => {
               setPropertyForm(false);
               setPropertyName("");
+            }}
+          >
+            キャンセル
+          </button>
+        </form>
+      )}
+      {formulaForm && (
+        <form
+          className="r3-property-form r3-formula-form"
+          aria-label="計算列を追加"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = formulaName.trim();
+            const expression = formulaExpr.trim();
+            if (!name || !expression) return;
+            const next = [
+              ...formulaColumns,
+              { id: "fx_" + newId(), name, expression },
+            ];
+            setFormulaColumns(next);
+            saveFormulaColumns(databaseId, next);
+            setFormulaName("");
+            setFormulaExpr("");
+            setFormulaForm(false);
+            setNotice(`計算列「${name}」を追加しました`);
+          }}
+        >
+          <input
+            aria-label="計算列の名前"
+            placeholder="列名（例: 税込合計）"
+            value={formulaName}
+            onChange={(event) => setFormulaName(event.target.value)}
+            required
+          />
+          <input
+            aria-label="計算式"
+            className="r3-formula-expr-input"
+            placeholder='式（例: prop("単価") * prop("数量") * 1.1）'
+            value={formulaExpr}
+            onChange={(event) => setFormulaExpr(event.target.value)}
+            required
+          />
+          <button type="submit" className="r3-primary">
+            追加
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFormulaForm(false);
+              setFormulaName("");
+              setFormulaExpr("");
             }}
           >
             キャンセル

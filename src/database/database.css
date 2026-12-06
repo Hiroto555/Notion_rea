@@ -842,3 +842,55 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.r3-formula-th {
+  white-space: nowrap;
+}
+
+.r3-formula-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  font-style: italic;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--accent, #2563eb);
+  margin-right: 3px;
+}
+
+.r3-formula-remove {
+  margin-left: 6px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
+.r3-formula-remove:hover {
+  color: var(--danger, #dc2626);
+  background: var(--hover);
+}
+
+.r3-formula-cell {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-soft, var(--text));
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.015));
+}
+
+.r3-formula-cell.is-error {
+  color: var(--danger, #dc2626);
+  font-size: 11px;
+}
+
+.r3-formula-footer {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.r3-formula-expr-input {
+  flex: 1 1 260px;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}

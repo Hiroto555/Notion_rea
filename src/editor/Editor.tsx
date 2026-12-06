@@ -60,6 +60,10 @@ import {
   topSiblingRange,
 } from "./blocks";
 import {
+  applyBlockShortcut,
+  resolveBlockShortcutEvent,
+} from "./block-shortcuts";
+import {
   blockHandleClass,
   caretCueVisible,
   caretTargetAt,
@@ -427,7 +431,22 @@ export function Editor({
         if (event.defaultPrevented || composing(event)) return false;
         if(shared&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="z"){event.preventDefault();if(event.shiftKey)shared.onRedo();else shared.onUndo();return true;}
         const s = slashRef.current;
-        if (!s) return false;
+        if (!s) {
+          if (editable && !shared && editor) {
+            const action = resolveBlockShortcutEvent(event);
+            if (action) {
+              const currentContent = ((editor.getJSON() as Doc).content ?? []) as Doc[];
+              const activeIndex = view.state.selection.$from.index(0);
+              const result = applyBlockShortcut(currentContent, activeIndex, action);
+              if (result.changed) {
+                event.preventDefault();
+                editor.commands.setContent({ type: "doc", content: result.content });
+                return true;
+              }
+            }
+          }
+          return false;
+        }
         const list = matchingCommands(s.query);
         if (event.key === "Escape") {
           // Slash owns Escape first; keep the close from reaching the page.

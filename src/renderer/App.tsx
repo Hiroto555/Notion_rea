@@ -1,6 +1,8 @@
 import { ErrorBoundary } from "./ErrorBoundary";
 import { filterPaletteCommands, clampPaletteIndex, type PaletteCommand } from "./command-palette";
-import { KEYBOARD_SHORTCUT_GROUPS } from "./shortcuts-catalog";
+import { ShortcutsModal } from "./ShortcutsModal";
+import { ReadingPrefsMenu } from "./ReadingPrefsMenu";
+import { PAGE_TEMPLATES } from "./page-templates";
 import { extractDocumentOutline } from "./document-outline";
 import {
   loadReadingPreferences,
@@ -211,6 +213,7 @@ export function App({
     loadReadingPreferences(),
   );
   const [recentPageIds, setRecentPageIds] = useState<string[]>([]);
+  const batchMdInputRef = useRef<HTMLInputElement>(null);
   const updateReadingPrefs = useCallback(
     (patch: Partial<ReadingPreferences>) => {
       setReadingPrefs((prev) => {
@@ -1764,6 +1767,48 @@ export function App({
       if (!validDocument(doc)) throw new Error("未対応の本文・表を含むため取り込みを停止しました。元のファイルを保持しています。");
       await create(null, "page", imported.title, doc);
     });
+  const importMarkdownBatch = (files: FileList | null) =>
+    safe(async () => {
+      if (!files || files.length === 0) return;
+      let importedCount = 0;
+      const failedNames: string[] = [];
+      for (const file of Array.from(files)) {
+        try {
+          const content = await file.text();
+          const baseName = file.name.replace(/\.(md|markdown)$/i, "") || "無題";
+          const imported = importMarkdown(baseName, content);
+          assertSupportedRichMarkdown(imported.body);
+          const parser = new CoreEditor({
+            extensions: extensions(),
+            content: imported.body,
+            contentType: "markdown",
+          });
+          const importedContent = freshPastedSlice(
+            new Slice(parser.state.doc.content, 0, 0),
+          ).content;
+          const doc = versionDocument(
+            parser.state.doc.copy(importedContent).toJSON() as Doc,
+          );
+          parser.destroy();
+          assertImportedImages(doc);
+          if (!validDocument(doc)) {
+            failedNames.push(file.name);
+            continue;
+          }
+          await create(null, "page", imported.title, doc);
+          importedCount++;
+        } catch {
+          failedNames.push(file.name);
+        }
+      }
+      if (failedNames.length > 0) {
+        setNotice(
+          `${importedCount}件をインポートしました（${failedNames.length}件スキップ: ${failedNames.slice(0, 3).join(", ")}）`,
+        );
+      } else if (importedCount > 0) {
+        setNotice(`${importedCount}件のMarkdownファイルをインポートしました`);
+      }
+    });
   async function attachDroppedFile(file: File) {
     const owner = currentEditor();
     const assertOwner = () => {
@@ -2000,78 +2045,7 @@ export function App({
     () => resolveRecentPages(recentPageIds, live, page?.id ?? null),
     [recentPageIds, live, page?.id],
   );
-  const templates = [
-    {
-      title: "ミーティングノート",
-      icon: "📝",
-      doc: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "アジェンダ" }],
-          },
-          {
-            type: "bulletList",
-            content: [
-              {
-                type: "listItem",
-                content: [
-                  {
-                    type: "paragraph",
-                    content: [{ type: "text", text: "今日、話し合うこと" }],
-                  },
-                ],
-              },
-            ],
-          },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "決まったこと" }],
-          },
-          { type: "paragraph" },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "次のアクション" }],
-          },
-          {
-            type: "taskList",
-            content: [
-              {
-                type: "taskItem",
-                attrs: { checked: false },
-                content: [{ type: "paragraph" }],
-              },
-            ],
-          },
-        ],
-      } as Doc,
-    },
-    {
-      title: "デイリーノート",
-      icon: "☕",
-      doc: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "今日のフォーカス" }],
-          },
-          { type: "paragraph" },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "気づき・ふりかえり" }],
-          },
-          { type: "paragraph" },
-        ],
-      } as Doc,
-    },
-  ];
+  const templates = PAGE_TEMPLATES;
   // Per-target detail rows for the save-state disclosure. Read-only: every row
   // mirrors the original Page/DB operation maps, session lanes, input drafts
   // and the recovery checkpoint status — no save, clear or send happens here.
@@ -2214,6 +2188,12 @@ export function App({
       keywords: ["import", "markdown", "html", "インポート", "取り込み"],
     },
     {
+      id: "import-markdown-batch",
+      label: "Markdown を複数ファイル一括インポート",
+      description: "複数の .md ファイルからまとめてページを作成します",
+      keywords: ["import", "batch", "bulk", "markdown", "obsidian", "notion", "一括", "複数", "移行"],
+    },
+    {
       id: "open-backup",
       label: "バックアップと復元を開く",
       description: "ワークスペースの完全バックアップ作成・復元を行います",
@@ -2258,6 +2238,7 @@ export function App({
     else if (commandId === "open-history") openHistory();
     else if (commandId === "open-trash") setDialog("trash");
     else if (commandId === "import-page") void importPage();
+    else if (commandId === "import-markdown-batch") batchMdInputRef.current?.click();
     else if (commandId === "open-backup") setBackupOpen(true);
     else if (commandId === "open-shortcuts") setDialog("shortcuts");
     else if (commandId === "toggle-focus")
@@ -2298,6 +2279,18 @@ export function App({
         {recoveryError || recoveryStatus?.state === "error" ? <><span>復旧用保存に失敗: {recoveryError || recoveryStatus?.error}</span><span>画面内に未保存入力を保持しています。新しい保存は確認できていません。入力の確認・救出を行ってください。</span></> :
           recoveryStatus?.state === "saving" ? "復旧用保存中" : "復旧用保存済み"}
       </div>
+      <input
+        ref={batchMdInputRef}
+        type="file"
+        accept=".md,.markdown,text/markdown"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = event.target.files;
+          void importMarkdownBatch(files);
+          event.target.value = "";
+        }}
+      />
       {sidebar && !readingPrefs.focusMode && (
         <aside className="sidebar" aria-label="サイドバー">
           <div className="mac-drag" />
@@ -2583,50 +2576,11 @@ export function App({
                   <div className="menu-section-label">表示</div>
                   <div className="menu-page-layout">
                     <PageLayoutControl value={effectivePageWidth(activeDatabase?.page ?? page)} disabled={!!page.documentError || restoringIds.has(page.id)} onChange={(width) => {if (!composition.current) update(page.id, {width});}} />
-                    <div className="reading-prefs-group" role="group" aria-label="書体と表示設定">
-                      <div className="reading-font-picker" role="radiogroup" aria-label="書体">
-                        {(
-                          [
-                            ["sans", "サンセリフ"],
-                            ["serif", "セリフ"],
-                            ["mono", "等幅"],
-                          ] as const
-                        ).map(([fontId, label]) => (
-                          <button
-                            key={fontId}
-                            type="button"
-                            role="radio"
-                            aria-checked={readingPrefs.font === fontId}
-                            className={
-                              "reading-font-btn" +
-                              (readingPrefs.font === fontId ? " active" : "")
-                            }
-                            onClick={() => updateReadingPrefs({ font: fontId })}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        aria-pressed={readingPrefs.smallText}
-                        onClick={() =>
-                          updateReadingPrefs({ smallText: !readingPrefs.smallText })
-                        }
-                      >
-                        小さい文字 {readingPrefs.smallText ? "ON" : "OFF"}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={readingPrefs.focusMode}
-                        onClick={() => {
-                          setMenu(false);
-                          updateReadingPrefs({ focusMode: !readingPrefs.focusMode });
-                        }}
-                      >
-                        集中モード (⌘⇧F) {readingPrefs.focusMode ? "ON" : "OFF"}
-                      </button>
-                    </div>
+                    <ReadingPrefsMenu
+                      prefs={readingPrefs}
+                      onChange={updateReadingPrefs}
+                      onCloseMenu={() => setMenu(false)}
+                    />
                   </div>
                   <hr />
                   <div className="menu-section-label">書き出し・復旧</div>
@@ -3530,7 +3484,7 @@ export function App({
                     >
                       <span>{t.icon}</span>
                       <strong>{t.title}</strong>
-                      <small>考えるための、ひとつの型</small>
+                      <small>{t.description}</small>
                     </button>
                   ))}
                   <button
@@ -3602,27 +3556,7 @@ export function App({
                   )}
                 </div>
               )}
-              {dialog === "shortcuts" && (
-                <div className="shortcuts-modal-body">
-                  {KEYBOARD_SHORTCUT_GROUPS.map((group) => (
-                    <section key={group.id} className="shortcut-group">
-                      <h4>{group.title}</h4>
-                      <ul>
-                        {group.items.map((item) => (
-                          <li key={group.id + ":" + item.label} className="shortcut-row">
-                            <span>{item.label}</span>
-                            <span className="shortcut-keys">
-                              {item.keys.map((key, idx) => (
-                                <kbd key={idx}>{key}</kbd>
-                              ))}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  ))}
-                </div>
-              )}
+              {dialog === "shortcuts" && <ShortcutsModal />}
               {dialog === "history" && (
                 <div className="dialog-list">
                   {versions.length ? (
