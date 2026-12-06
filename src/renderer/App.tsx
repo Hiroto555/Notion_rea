@@ -156,6 +156,16 @@ import {
   findUnlinkedMentions,
 } from "./workspace-insights";
 import { WorkspaceInsightsModal } from "./WorkspaceInsightsModal";
+import { buildDailyNoteDoc, dailyNoteTitle, findDailyNote } from "./daily-notes";
+import {
+  closePageTab,
+  loadOpenTabs,
+  openPageTab,
+  prunePageTabs,
+  saveOpenTabs,
+} from "./page-tabs";
+import { PageTabsBar } from "./PageTabsBar";
+import { buildPrintReadyHtml } from "./page-export-html";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
 import { Database } from "../database/Database";
 import {
@@ -270,6 +280,46 @@ export function App({
     loadPageTags(),
   );
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [openTabs, setOpenTabs] = useState<string[]>(() => loadOpenTabs());
+  useEffect(() => {
+    if (!activeId) return;
+    setOpenTabs((prev) => {
+      const next = openPageTab(prev, activeId);
+      if (next.length !== prev.length) saveOpenTabs(next);
+      return next;
+    });
+  }, [activeId]);
+  useEffect(() => {
+    if (!pages.length) return;
+    const liveIds = new Set(pages.filter((p) => !p.deletedAt).map((p) => p.id));
+    setOpenTabs((prev) => {
+      const next = prunePageTabs(prev, liveIds);
+      if (next.length !== prev.length) saveOpenTabs(next);
+      return next;
+    });
+  }, [pages]);
+  const handleCloseTab = useCallback(
+    (closingId: string) => {
+      setOpenTabs((prev) => {
+        const res = closePageTab(prev, closingId, activeId);
+        saveOpenTabs(res.tabs);
+        if (res.nextActiveId && res.nextActiveId !== activeId) {
+          select(res.nextActiveId);
+        }
+        return res.tabs;
+      });
+    },
+    [activeId],
+  );
+  const openDailyNote = useCallback(() => {
+    const existing = findDailyNote(pages);
+    if (existing) {
+      select(existing.id);
+      setNotice(`今日のデイリーノートを開きました: ${existing.title}`);
+      return;
+    }
+    void safe(() => create(null, "page", dailyNoteTitle(), buildDailyNoteDoc()));
+  }, [pages]);
   const addPageTag = useCallback((pageId: string, rawTag: string) => {
     setPageTags((prev) => {
       const next = addTagToPage(prev, pageId, rawTag);
@@ -1805,16 +1855,15 @@ export function App({
           ? JSON.stringify(page, null, 2)
           : format === "md"
             ? exportMarkdown(page.title, e?.getMarkdown() ?? JSON.stringify(page.database, null, 2))
-            : '<!doctype html><html lang="ja"><meta charset="utf-8"><title>' +
-              page.title.replace(/[<>&"]/g, "") +
-              "</title><body>" +
-              (e?.getHTML() ??
-                "<pre>" +
-                  JSON.stringify(page.database, null, 2)
-                    .replace(/&/g, "&amp;")
-                    .replace(/</g, "&lt;") +
-                  "</pre>") +
-              "</body></html>";
+            : buildPrintReadyHtml(
+                page.title,
+                e?.getHTML() ??
+                  "<pre>" +
+                    JSON.stringify(page.database, null, 2)
+                      .replace(/&/g, "&amp;")
+                      .replace(/</g, "&lt;") +
+                    "</pre>",
+              );
       const path = await api<string | null>({
         type: "export",
         name: page.title,
@@ -2414,6 +2463,12 @@ export function App({
       description: "総ページ数・総文字数・人気タグ・最近の更新を一覧表示します",
       keywords: ["insights", "analytics", "stats", "dashboard", "tags", "統計", "インサイト", "タグ"],
     },
+    {
+      id: "open-daily-note",
+      label: `今日のデイリーノートを開く（${dailyNoteTitle()}）`,
+      description: "今日の日記・タスクページを開き、未作成なら自動生成します",
+      keywords: ["daily", "journal", "today", "note", "デイリー", "日記", "今日"],
+    },
   ];
   const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
   const runPaletteCommand = (commandId: string) => {
@@ -2460,6 +2515,8 @@ export function App({
       setNotice(next ? `執筆目標を ${next.toLocaleString()} 文字に設定しました` : "執筆目標を解除しました");
     } else if (commandId === "open-insights") {
       setInsightsOpen(true);
+    } else if (commandId === "open-daily-note") {
+      openDailyNote();
     }
   };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
@@ -2535,6 +2592,9 @@ export function App({
             </button>
             <button onClick={openNewDatabase}>
               <DatabaseIcon size={17} /><span>新しいデータベース</span>
+            </button>
+            <button onClick={openDailyNote}>
+              <span>📅</span><span>今日のデイリーノート</span>
             </button>
           </nav>
           <div className="sidebar-filter-box">
@@ -2675,6 +2735,16 @@ export function App({
         </aside>
       )}
       <main className="main-pane">
+        <PageTabsBar
+          tabs={openTabs
+            .map((id) => live.find((p) => p.id === id))
+            .filter((p): p is Page => !!p)
+            .map((p) => ({ id: p.id, title: p.title, icon: p.icon }))}
+          activeId={activeId}
+          onSelect={(id) => select(id)}
+          onClose={handleCloseTab}
+          onNewPage={() => void safe(() => create())}
+        />
         <header className="topbar">
           <div className="topbar-group topbar-nav">
             <button
