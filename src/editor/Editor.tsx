@@ -538,7 +538,25 @@ export function Editor({
               const result = applyBlockShortcut(currentContent, activeIndex, action);
               if (result.changed) {
                 event.preventDefault();
-                editor.commands.setContent({ type: "doc", content: result.content });
+                const next = editor.schema.nodeFromJSON({
+                  type: "doc",
+                  content: result.content,
+                });
+                const tr = closeHistory(view.state.tr).replaceWith(
+                  0,
+                  view.state.doc.content.size,
+                  next.content,
+                );
+                let pos = 0;
+                const targetIdx = Math.max(
+                  0,
+                  Math.min(next.childCount - 1, result.nextIndex),
+                );
+                next.forEach((_node, offset, index) => {
+                  if (index === targetIdx) pos = offset;
+                });
+                tr.setSelection(Selection.near(tr.doc.resolve(pos + 1)));
+                view.dispatch(tr);
                 return true;
               }
             }
