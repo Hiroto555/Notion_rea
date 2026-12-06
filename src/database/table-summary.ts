@@ -1,5 +1,10 @@
 import type { Property, RecordProjection } from "../shared/types";
 import { formatValue, recordTitle, recordValue } from "./database-ui";
+import {
+  evaluateFormula,
+  formatFormulaResult,
+  type FormulaColumnDef,
+} from "./formula-engine";
 
 export type ColumnAggregation =
   | "none"
@@ -130,14 +135,24 @@ function escapeCsvCell(raw: string): string {
 export function buildDatabaseCsv(
   properties: readonly Property[],
   rows: readonly RecordProjection[],
+  formulaColumns: readonly FormulaColumnDef[] = [],
 ): string {
-  const header = ["名前", ...properties.map((p) => p.name)].map(escapeCsvCell).join(",");
+  const header = [
+    "名前",
+    ...properties.map((p) => p.name),
+    ...formulaColumns.map((fc) => fc.name),
+  ]
+    .map(escapeCsvCell)
+    .join(",");
   const lines = rows.map((record) => {
     const title = recordTitle(record);
     const cells = properties.map((property) =>
       formatValue(property, recordValue(record, property.id)),
     );
-    return [title, ...cells].map(escapeCsvCell).join(",");
+    const formulaCells = formulaColumns.map((fc) =>
+      formatFormulaResult(evaluateFormula(fc.expression, properties, record)),
+    );
+    return [title, ...cells, ...formulaCells].map(escapeCsvCell).join(",");
   });
   return `\uFEFF${[header, ...lines].join("\r\n")}\r\n`;
 }

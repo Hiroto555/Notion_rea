@@ -67,5 +67,14 @@ describe("database table-summary", () => {
     expect(lines[1]).toBe('"設計, レビュー",1000,☑,完了');
     expect(lines[2]).toBe('"実装 ""A""",2500,☐,進行中');
     expect(lines[3]).toBe("リリース,,☑,進行中");
+
+    const csvWithFormula = buildDatabaseCsv(
+      [numberProp, checkProp, selectProp],
+      sampleRows,
+      [{ id: "fx1", name: "税込", expression: 'round(prop("金額") * 1.1)' }],
+    );
+    const fLines = csvWithFormula.slice(1).trim().split("\r\n");
+    expect(fLines[0]).toBe("名前,金額,完了,状態,税込");
+    expect(fLines[1]).toBe('"設計, レビュー",1000,☑,完了,"1,100"');
   });
 });

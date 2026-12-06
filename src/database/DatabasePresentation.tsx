@@ -1798,7 +1798,11 @@ function EditableDatabasePresentation({
           type="button"
           title="現在のビューをCSVとして書き出す"
           onClick={() => {
-            const csv = buildDatabaseCsv(display.settings.properties, visible);
+            const csv = buildDatabaseCsv(
+              display.settings.properties,
+              visible,
+              formulaColumns,
+            );
             const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");

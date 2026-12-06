@@ -2,6 +2,14 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { filterPaletteCommands, clampPaletteIndex, type PaletteCommand } from "./command-palette";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { ReadingPrefsMenu } from "./ReadingPrefsMenu";
+import { PageCoverBar } from "./PageCoverBar";
+import { loadPageCovers, savePageCovers } from "./page-covers";
+import { loadLockedPageIds, saveLockedPageIds, toggleLockedPageId } from "./page-locks";
+import {
+  applySearchFilters,
+  type SearchKindFilter,
+  type SearchSortMode,
+} from "./search-filter";
 import { PAGE_TEMPLATES } from "./page-templates";
 import { extractDocumentOutline } from "./document-outline";
 import {
@@ -213,7 +221,31 @@ export function App({
     loadReadingPreferences(),
   );
   const [recentPageIds, setRecentPageIds] = useState<string[]>([]);
+  const [pageCovers, setPageCovers] = useState<Record<string, string>>(() =>
+    loadPageCovers(),
+  );
+  const [lockedPageIds, setLockedPageIds] = useState<Set<string>>(() =>
+    loadLockedPageIds(),
+  );
+  const [searchKind, setSearchKind] = useState<SearchKindFilter>("all");
+  const [searchSort, setSearchSort] = useState<SearchSortMode>("relevance");
   const batchMdInputRef = useRef<HTMLInputElement>(null);
+  const setPageCoverPreset = useCallback((pageId: string, coverId: string | null) => {
+    setPageCovers((prev) => {
+      const next = { ...prev };
+      if (coverId) next[pageId] = coverId;
+      else delete next[pageId];
+      savePageCovers(next);
+      return next;
+    });
+  }, []);
+  const togglePageLock = useCallback((pageId: string) => {
+    setLockedPageIds((prev) => {
+      const next = toggleLockedPageId(prev, pageId);
+      saveLockedPageIds(next);
+      return next;
+    });
+  }, []);
   const updateReadingPrefs = useCallback(
     (patch: Partial<ReadingPreferences>) => {
       setReadingPrefs((prev) => {
@@ -2045,6 +2077,14 @@ export function App({
     () => resolveRecentPages(recentPageIds, live, page?.id ?? null),
     [recentPageIds, live, page?.id],
   );
+  const isPageLocked = !!page && lockedPageIds.has(page.id);
+  const filteredResults = useMemo(
+    () =>
+      dialog === "search"
+        ? applySearchFilters(results, searchKind, searchSort)
+        : results,
+    [dialog, results, searchKind, searchSort],
+  );
   const templates = PAGE_TEMPLATES;
   // Per-target detail rows for the save-state disclosure. Read-only: every row
   // mirrors the original Page/DB operation maps, session lanes, input drafts
@@ -2225,6 +2265,20 @@ export function App({
       description: `現在: ${readingPrefs.font === "serif" ? "セリフ" : readingPrefs.font === "mono" ? "等幅" : "サンセリフ"}`,
       keywords: ["font", "serif", "sans", "mono", "typography", "フォント", "書体", "明朝", "等幅"],
     },
+    {
+      id: "toggle-lock",
+      label: isPageLocked ? "このページのロックを解除" : "このページをロック（誤編集防止）",
+      description: "重要な仕様書や手順書を読み取り専用にして保護します",
+      keywords: ["lock", "unlock", "readonly", "protect", "ロック", "保護", "読み取り専用"],
+      disabled: !page,
+    },
+    {
+      id: "toggle-cover",
+      label: page && pageCovers[page.id] ? "ページカバーを削除" : "グラデーションカバーを追加",
+      description: "ページ上部にNotion風のカバーバナーを表示します",
+      keywords: ["cover", "banner", "gradient", "カバー", "バナー", "装飾"],
+      disabled: !page,
+    },
   ];
   const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
   const runPaletteCommand = (commandId: string) => {
@@ -2249,6 +2303,10 @@ export function App({
       const order: PageFontStyle[] = ["sans", "serif", "mono"];
       const next = order[(order.indexOf(readingPrefs.font) + 1) % order.length];
       updateReadingPrefs({ font: next });
+    } else if (commandId === "toggle-lock" && page) {
+      togglePageLock(page.id);
+    } else if (commandId === "toggle-cover" && page) {
+      setPageCoverPreset(page.id, pageCovers[page.id] ? null : "aurora");
     }
   };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
@@ -2581,6 +2639,32 @@ export function App({
                       onChange={updateReadingPrefs}
                       onCloseMenu={() => setMenu(false)}
                     />
+                    <div className="reading-prefs-group">
+                      <button
+                        type="button"
+                        aria-pressed={isPageLocked}
+                        onClick={() => {
+                          togglePageLock(page.id);
+                          setMenu(false);
+                        }}
+                      >
+                        ページロック {isPageLocked ? "ON（解除）" : "OFF"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPageCoverPreset(
+                            page.id,
+                            pageCovers[page.id] ? null : "aurora",
+                          );
+                          setMenu(false);
+                        }}
+                      >
+                        {pageCovers[page.id]
+                          ? "グラデーションカバーを削除"
+                          : "グラデーションカバーを追加"}
+                      </button>
+                    </div>
                   </div>
                   <hr />
                   <div className="menu-section-label">書き出し・復旧</div>
@@ -2820,6 +2904,25 @@ export function App({
                 data-page-width={effectivePageWidth(activeDatabase?.page ?? page)}
                 data-document-error={page.documentError ? "true" : undefined}
               >
+                {!page.cover && pageCovers[page.id] && (
+                  <PageCoverBar
+                    coverId={pageCovers[page.id]}
+                    locked={isPageLocked}
+                    onSelectCover={(coverId) => setPageCoverPreset(page.id, coverId)}
+                    onRemoveCover={() => setPageCoverPreset(page.id, null)}
+                  />
+                )}
+                {isPageLocked && (
+                  <div className="page-lock-banner" role="status">
+                    <span>🔒 このページはロックされています（誤編集防止中）</span>
+                    <button
+                      type="button"
+                      onClick={() => togglePageLock(page.id)}
+                    >
+                      ロックを解除
+                    </button>
+                  </div>
+                )}
                 {page.cover && (
                   <div
                     className={
@@ -3005,7 +3108,7 @@ export function App({
                       key={pageSession(page).sessionId}
                       documentId={page.id}
                       doc={page.doc}
-                      editable={!restoringIds.has(page.id)}
+                      editable={!restoringIds.has(page.id) && !isPageLocked}
                       onChange={(doc) => update(page.id, { doc }, displayedSession?.sessionId)}
                       onError={fail}
                       onReady={(e) => {
@@ -3305,7 +3408,7 @@ export function App({
                       return;
                     if (e.key === "ArrowDown") {
                       e.preventDefault();
-                      const total = dialog === "search" ? results.length + matchedPaletteCommands.length : results.length;
+                      const total = dialog === "search" ? filteredResults.length + matchedPaletteCommands.length : filteredResults.length;
                       setSearchIndex((i) => clampPaletteIndex(i + 1, total));
                     }
                     if (e.key === "ArrowUp") {
@@ -3316,13 +3419,13 @@ export function App({
                       if (dialog === "link" && webLink) {
                         e.preventDefault();
                         applyWebLink(webLink);
-                      } else if (results[searchIndex]) {
+                      } else if (filteredResults[searchIndex]) {
                         e.preventDefault();
                         if (dialog === "link") {
-                          applyPageLink(results[searchIndex]);
-                        } else select(results[searchIndex].id);
+                          applyPageLink(filteredResults[searchIndex]);
+                        } else select(filteredResults[searchIndex].id);
                       } else if (dialog === "search") {
-                        const cmd = matchedPaletteCommands[searchIndex - results.length];
+                        const cmd = matchedPaletteCommands[searchIndex - filteredResults.length];
                         if (cmd) {
                           e.preventDefault();
                           runPaletteCommand(cmd.id);
@@ -3363,6 +3466,42 @@ export function App({
                   </div>
                 </div>
               )}
+              {dialog === "search" && (
+                <div className="palette-filter-bar" role="group" aria-label="検索フィルタ">
+                  {(
+                    [
+                      ["all", "すべて"],
+                      ["page", "ページ"],
+                      ["database", "DB"],
+                      ["favorite", "★ お気に入り"],
+                    ] as const
+                  ).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-pressed={searchKind === kind}
+                      className={"palette-filter-chip" + (searchKind === kind ? " active" : "")}
+                      onClick={() => {
+                        setSearchKind(kind);
+                        setSearchIndex(0);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="palette-filter-chip palette-sort-chip"
+                    onClick={() =>
+                      setSearchSort((mode) =>
+                        mode === "relevance" ? "updated" : "relevance",
+                      )
+                    }
+                  >
+                    並び順: {searchSort === "updated" ? "更新日順" : "関連度"}
+                  </button>
+                </div>
+              )}
               <div className="menu-caption">
                 {query ? "検索結果" : "すべてのページ"}
               </div>
@@ -3375,13 +3514,13 @@ export function App({
                   Webリンクを設定：{webLink}
                 </button>
               )}
-              <SearchResults results={results} query={query} searchIndex={searchIndex}
+              <SearchResults results={filteredResults} query={query} searchIndex={searchIndex}
                 onSelect={(p) => { if (dialog === "link") applyPageLink(p); else select(p.id); }} />
               {dialog === "search" && matchedPaletteCommands.length > 0 && (
                 <div className="palette-commands" role="listbox" aria-label="コマンド候補">
                   <div className="menu-caption">コマンド</div>
                   {matchedPaletteCommands.map((cmd, idx) => {
-                    const itemIndex = results.length + idx;
+                    const itemIndex = filteredResults.length + idx;
                     return (
                       <button
                         key={cmd.id}
