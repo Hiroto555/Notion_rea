@@ -65,6 +65,12 @@ import {
   type FormulaColumnDef,
 } from "./formula-engine";
 import { mapCsvToRecords, toCreateRecordInput } from "./csv-import";
+import { suggestFormulaPresets } from "./formula-presets";
+import {
+  filterRecordsByKeyword,
+  toggleSelectAllRows,
+  toggleSelectedRow,
+} from "./quick-filters";
 import { FilterBuilder } from "./FilterBuilder";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
@@ -671,7 +677,17 @@ function EditableDatabasePresentation({
     [value, writer.settings],
   );
   const view = display.view;
-  const visible = useMemo(() => ui.visibleRecords(display), [display]);
+  const [quickSearch, setQuickSearch] = useState("");
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
+  const rawVisible = useMemo(() => ui.visibleRecords(display), [display]);
+  const visible = useMemo(
+    () => filterRecordsByKeyword(rawVisible, display.settings.properties, quickSearch),
+    [rawVisible, display.settings.properties, quickSearch],
+  );
+  const formulaPresets = useMemo(
+    () => suggestFormulaPresets(display.settings.properties),
+    [display.settings.properties],
+  );
   const grouped = useMemo(() => ui.groupedRecords(display), [display]);
   const boardGroups = useMemo(() => ui.boardGroups(display), [display]);
   const calendarProperty = useMemo(
@@ -1256,6 +1272,21 @@ function EditableDatabasePresentation({
       <table className="r3-table">
         <thead>
           <tr>
+            <th scope="col" className="r3-select-col">
+              <input
+                type="checkbox"
+                aria-label="表示中のレコードをすべて選択"
+                checked={rows.length > 0 && rows.every((r) => selectedRowIds.has(r.pageId))}
+                onChange={() =>
+                  setSelectedRowIds((prev) =>
+                    toggleSelectAllRows(
+                      prev,
+                      rows.map((r) => r.pageId),
+                    ),
+                  )
+                }
+              />
+            </th>
             <th scope="col">Aa 名前</th>
             {display.settings.properties.map((property) => (
               <th scope="col" key={property.id}>
@@ -1284,7 +1315,21 @@ function EditableDatabasePresentation({
         </thead>
         <tbody>
           {rows.map((record) => (
-            <tr key={keyPrefix + record.pageId} data-record-id={record.pageId}>
+            <tr
+              key={keyPrefix + record.pageId}
+              data-record-id={record.pageId}
+              className={selectedRowIds.has(record.pageId) ? "is-selected" : undefined}
+            >
+              <td className="r3-select-col">
+                <input
+                  type="checkbox"
+                  aria-label={`選択 ${ui.recordTitle(record)}`}
+                  checked={selectedRowIds.has(record.pageId)}
+                  onChange={() =>
+                    setSelectedRowIds((prev) => toggleSelectedRow(prev, record.pageId))
+                  }
+                />
+              </td>
               <td className="r3-cell-title">
                 <input
                   aria-label={"レコード名 " + ui.recordTitle(record)}
@@ -1388,6 +1433,7 @@ function EditableDatabasePresentation({
         {rows.length > 0 && (
           <tfoot className="r3-table-summary">
             <tr>
+              <td className="r3-select-col" />
               <td>
                 <span className="r3-summary-count">{rows.length} 件</span>
               </td>
@@ -1791,6 +1837,14 @@ function EditableDatabasePresentation({
           <option value="desc">降順</option>
         </select>
         <span className="r3-toolbar-spacer" />
+        <input
+          type="search"
+          className="r3-quick-search"
+          aria-label="レコードをキーワードで絞り込み"
+          placeholder="レコード絞り込み…"
+          value={quickSearch}
+          onChange={(event) => setQuickSearch(event.target.value)}
+        />
         <span className="r3-db-status" role="status" aria-live="polite">
           {writer.pending ? "ビュー設定を保存中…" : notice}
         </span>
@@ -2224,7 +2278,71 @@ function EditableDatabasePresentation({
           >
             キャンセル
           </button>
+          <div className="r3-formula-presets">
+            <span className="r3-formula-presets-label">プリセット:</span>
+            {formulaPresets.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="r3-formula-preset-chip"
+                onClick={() => {
+                  setFormulaName(preset.name);
+                  setFormulaExpr(preset.expression);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </form>
+      )}
+      {selectedRowIds.size > 0 && (
+        <div className="r3-bulk-bar" role="region" aria-label="選択レコードの一括操作">
+          <strong>{selectedRowIds.size} 件選択中</strong>
+          <button
+            type="button"
+            onClick={() => {
+              const selectedRows = visible.filter((r) => selectedRowIds.has(r.pageId));
+              const csv = buildDatabaseCsv(
+                display.settings.properties,
+                selectedRows,
+                formulaColumns,
+              );
+              const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `${(view.name || "database").replace(/[\\/:*?"<>|]/g, "_")}-selected.csv`;
+              document.body.appendChild(link);
+              link.click();
+              link.remove();
+              URL.revokeObjectURL(url);
+              setNotice(`選択した ${selectedRows.length} 件をCSV出力しました`);
+            }}
+          >
+            選択行をCSV出力
+          </button>
+          <button
+            type="button"
+            className="r3-bulk-danger"
+            onClick={async () => {
+              const targets = visible.filter((r) => selectedRowIds.has(r.pageId));
+              for (const rec of targets) {
+                await callbacks.trashRecord(rec.pageId, rec.revision);
+              }
+              setSelectedRowIds(new Set());
+              setNotice(`${targets.length} 件をゴミ箱へ移動しました`);
+            }}
+          >
+            選択行をゴミ箱へ
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedRowIds(new Set())}
+          >
+            選択解除
+          </button>
+        </div>
       )}
 
       <div

@@ -894,3 +894,67 @@
   flex: 1 1 260px;
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
+
+.r3-formula-presets {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.r3-formula-presets-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.r3-formula-preset-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.r3-formula-preset-chip:hover {
+  border-color: var(--accent);
+}
+
+.r3-quick-search {
+  height: 28px;
+  width: 150px;
+  padding: 0 8px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.r3-select-col {
+  width: 28px;
+  text-align: center;
+}
+
+.r3-table tbody tr.is-selected {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.r3-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: rgba(59, 130, 246, 0.08);
+  font-size: 12px;
+}
+
+.r3-bulk-danger {
+  color: #dc2626;
+}
