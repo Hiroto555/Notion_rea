@@ -21,6 +21,7 @@ export const KEYBOARD_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: ["⌘", "["], label: "前のページに戻る" },
       { keys: ["⌘", "]"], label: "次のページに進む" },
       { keys: ["⌘", "⇧", "L"], label: "ライト / ダークテーマを切り替え" },
+      { keys: ["⌘", "⇧", "F"], label: "集中モード（サイドバー非表示）を切り替え" },
       { keys: ["⌘", "/"], label: "キーボードショートカット一覧を開く" },
     ],
   },

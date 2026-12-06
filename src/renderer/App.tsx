@@ -1,6 +1,14 @@
 import { ErrorBoundary } from "./ErrorBoundary";
 import { filterPaletteCommands, clampPaletteIndex, type PaletteCommand } from "./command-palette";
 import { KEYBOARD_SHORTCUT_GROUPS } from "./shortcuts-catalog";
+import { extractDocumentOutline } from "./document-outline";
+import {
+  loadReadingPreferences,
+  saveReadingPreferences,
+  type PageFontStyle,
+  type ReadingPreferences,
+} from "./reading-preferences";
+import { pushRecentPageId, resolveRecentPages } from "./recent-pages";
 import { computeDocumentStats, formatReadingTime, localStorageLabel } from "./document-stats";
 import { attachmentPayload } from "../editor/external-attachments";
 import type { AttachedFile } from "../shared/assets";
@@ -199,6 +207,20 @@ export function App({
   useEffect(() => {if (dialog !== "trash") setPurge(null);}, [dialog]);
   const [backupOpen, setBackupOpen] = useState(false);
   const [orderRepairOpen, setOrderRepairOpen] = useState(false);
+  const [readingPrefs, setReadingPrefs] = useState<ReadingPreferences>(() =>
+    loadReadingPreferences(),
+  );
+  const [recentPageIds, setRecentPageIds] = useState<string[]>([]);
+  const updateReadingPrefs = useCallback(
+    (patch: Partial<ReadingPreferences>) => {
+      setReadingPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        saveReadingPreferences(next);
+        return next;
+      });
+    },
+    [],
+  );
   const [pageDrop, setPageDrop] = useState<{
     targetId: string | null;
     position: PageDropPosition;
@@ -661,6 +683,7 @@ export function App({
     const changed = activeRef.current !== id;
     activeRef.current = id;
     setActiveId(id);
+    setRecentPageIds((prev) => pushRecentPageId(prev, id));
     if (changed) {
       editor.current = null;
       editorId.current = "";
@@ -1229,6 +1252,9 @@ export function App({
       } else if (k === "]") {
         e.preventDefault();
         back(1);
+      } else if (k === "f" && e.shiftKey) {
+        e.preventDefault();
+        updateReadingPrefs({ focusMode: !readingPrefs.focusMode });
       } else if (k === "f") {
         e.preventDefault();
         setFindOpen((v) => !v);
@@ -1967,9 +1993,13 @@ export function App({
         throw new Error("復旧用保存を確認してから修復してください。");
     }, (request) => api<PageOrderRepairResult>(request)));
   }
-  const headings: Doc[] = page?.documentError
+  const outlineHeadings = page?.documentError
     ? []
-    : (page?.doc?.content?.filter((n) => n.type === "heading") ?? []);
+    : extractDocumentOutline(page?.doc);
+  const recentPages = useMemo(
+    () => resolveRecentPages(recentPageIds, live, page?.id ?? null),
+    [recentPageIds, live, page?.id],
+  );
   const templates = [
     {
       title: "ミーティングノート",
@@ -2196,6 +2226,25 @@ export function App({
       shortcut: "⌘/",
       keywords: ["shortcut", "shortcuts", "keyboard", "help", "ショートカット", "ヘルプ"],
     },
+    {
+      id: "toggle-focus",
+      label: readingPrefs.focusMode ? "集中モードを終了" : "集中モードに切り替え",
+      description: "サイドバーとインスペクタを隠して執筆に集中します",
+      shortcut: "⌘⇧F",
+      keywords: ["focus", "zen", "distraction", "集中", "執筆", "禅"],
+    },
+    {
+      id: "toggle-small-text",
+      label: readingPrefs.smallText ? "文字サイズを標準に戻す" : "小さい文字に切り替え",
+      description: "本文の文字サイズを切り替えます",
+      keywords: ["font", "small", "text", "size", "小さい文字", "文字サイズ"],
+    },
+    {
+      id: "cycle-font",
+      label: "書体を切り替え（サンセリフ / セリフ / 等幅）",
+      description: `現在: ${readingPrefs.font === "serif" ? "セリフ" : readingPrefs.font === "mono" ? "等幅" : "サンセリフ"}`,
+      keywords: ["font", "serif", "sans", "mono", "typography", "フォント", "書体", "明朝", "等幅"],
+    },
   ];
   const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
   const runPaletteCommand = (commandId: string) => {
@@ -2211,6 +2260,15 @@ export function App({
     else if (commandId === "import-page") void importPage();
     else if (commandId === "open-backup") setBackupOpen(true);
     else if (commandId === "open-shortcuts") setDialog("shortcuts");
+    else if (commandId === "toggle-focus")
+      updateReadingPrefs({ focusMode: !readingPrefs.focusMode });
+    else if (commandId === "toggle-small-text")
+      updateReadingPrefs({ smallText: !readingPrefs.smallText });
+    else if (commandId === "cycle-font") {
+      const order: PageFontStyle[] = ["sans", "serif", "mono"];
+      const next = order[(order.indexOf(readingPrefs.font) + 1) % order.length];
+      updateReadingPrefs({ font: next });
+    }
   };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
   const findTotal = findEditor ? findText(findEditor.state.doc, pageFind).length : 0;
@@ -2226,13 +2284,21 @@ export function App({
     />
   );
   return (
-    <div className="app-shell" inert={sharedOpen || workspaceBusy}>
+    <div
+      className={
+        "app-shell" +
+        (readingPrefs.focusMode ? " is-focus-mode" : "") +
+        (readingPrefs.smallText ? " is-small-text" : "")
+      }
+      data-page-font={readingPrefs.font}
+      inert={sharedOpen || workspaceBusy}
+    >
       {sharedOpen&&createPortal(<Suspense fallback={null}><SharedWorkbench privatePages={pages.filter(page=>page.deletedAt===null).map(page=>({id:page.id,title:page.title,kind:recordDatabaseIdsRef.current.has(page.id)?"database" as const:recordIds.has(page.id)?"record" as const:"page" as const}))} api={appApi.shared} onClose={()=>setSharedOpen(false)} /></Suspense>,document.body)}
       <div className="r6-recovery-status" role="status" data-recovery-state={recoveryError ? "error" : recoveryStatus?.state ?? "saved"}>
         {recoveryError || recoveryStatus?.state === "error" ? <><span>復旧用保存に失敗: {recoveryError || recoveryStatus?.error}</span><span>画面内に未保存入力を保持しています。新しい保存は確認できていません。入力の確認・救出を行ってください。</span></> :
           recoveryStatus?.state === "saving" ? "復旧用保存中" : "復旧用保存済み"}
       </div>
-      {sidebar && (
+      {sidebar && !readingPrefs.focusMode && (
         <aside className="sidebar" aria-label="サイドバー">
           <div className="mac-drag" />
           <div className="workspace">
@@ -2517,6 +2583,50 @@ export function App({
                   <div className="menu-section-label">表示</div>
                   <div className="menu-page-layout">
                     <PageLayoutControl value={effectivePageWidth(activeDatabase?.page ?? page)} disabled={!!page.documentError || restoringIds.has(page.id)} onChange={(width) => {if (!composition.current) update(page.id, {width});}} />
+                    <div className="reading-prefs-group" role="group" aria-label="書体と表示設定">
+                      <div className="reading-font-picker" role="radiogroup" aria-label="書体">
+                        {(
+                          [
+                            ["sans", "サンセリフ"],
+                            ["serif", "セリフ"],
+                            ["mono", "等幅"],
+                          ] as const
+                        ).map(([fontId, label]) => (
+                          <button
+                            key={fontId}
+                            type="button"
+                            role="radio"
+                            aria-checked={readingPrefs.font === fontId}
+                            className={
+                              "reading-font-btn" +
+                              (readingPrefs.font === fontId ? " active" : "")
+                            }
+                            onClick={() => updateReadingPrefs({ font: fontId })}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        aria-pressed={readingPrefs.smallText}
+                        onClick={() =>
+                          updateReadingPrefs({ smallText: !readingPrefs.smallText })
+                        }
+                      >
+                        小さい文字 {readingPrefs.smallText ? "ON" : "OFF"}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={readingPrefs.focusMode}
+                        onClick={() => {
+                          setMenu(false);
+                          updateReadingPrefs({ focusMode: !readingPrefs.focusMode });
+                        }}
+                      >
+                        集中モード (⌘⇧F) {readingPrefs.focusMode ? "ON" : "OFF"}
+                      </button>
+                    </div>
                   </div>
                   <hr />
                   <div className="menu-section-label">書き出し・復旧</div>
@@ -3136,27 +3246,27 @@ export function App({
               </section>
               <section className="inspector-section">
                 <h3 className="inspector-label">アウトライン</h3>
-                {headings.length ? (
-                  headings.map((h, i) => (
+                {outlineHeadings.length ? (
+                  outlineHeadings.map((h) => (
                     <button
                       className="outline-item"
-                      key={i}
+                      key={h.index}
                       style={{
-                        paddingLeft: ((h.attrs?.level as number) || 2) * 7 - 7,
+                        paddingLeft: h.level * 7 - 7,
                       }}
-                      title={textOf(h)}
+                      title={h.text}
                       onClick={() =>
                         document
                           .querySelectorAll(
                             ".folio-editor h1,.folio-editor h2,.folio-editor h3",
                           )
-                          [i]?.scrollIntoView({
+                          [h.index]?.scrollIntoView({
                             behavior: "smooth",
                             block: "center",
                           })
                       }
                     >
-                      {textOf(h)}
+                      {h.text}
                     </button>
                   ))
                 ) : (
@@ -3279,6 +3389,24 @@ export function App({
                   })}</span>
                   <button type="button" onClick={() => { setDialog(null); openDocumentLink(linkHref); }}>リンク先を開く</button>
                   <button type="button" onClick={removeLink}>リンクを解除</button>
+                </div>
+              )}
+              {dialog === "search" && !query && recentPages.length > 0 && (
+                <div className="palette-recent" role="group" aria-label="最近開いたページ">
+                  <div className="menu-caption">最近開いたページ</div>
+                  <div className="palette-recent-chips">
+                    {recentPages.slice(0, 5).map((rp) => (
+                      <button
+                        key={rp.id}
+                        type="button"
+                        className="palette-recent-chip"
+                        onClick={() => select(rp.id)}
+                      >
+                        <span>{rp.icon || "📄"}</span>
+                        <span>{rp.title || "無題"}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               <div className="menu-caption">

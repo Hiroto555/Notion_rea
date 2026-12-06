@@ -798,3 +798,47 @@
     opacity: 1;
   }
 }
+
+.r3-table-summary td {
+  border-top: 1px solid var(--line);
+  background: var(--sidebar);
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.r3-summary-count {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.r3-summary-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.r3-summary-select {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.r3-summary-select:hover,
+.r3-summary-select:focus-visible {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.r3-summary-value {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

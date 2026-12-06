@@ -83,6 +83,11 @@ function formatLocalIsoDate(date = new Date()): string {
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
+function formatLocalDateTime(date = new Date()): string {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${formatLocalIsoDate(date)} ${hh}:${mm}`;
+}
 function activeCodeBlockText(editor: TiptapEditor | null): string | null {
   if (!editor || !editor.isActive("codeBlock")) return null;
   const { $from } = editor.state.selection;
@@ -154,6 +159,99 @@ const commands: Command[] = [
     hint: "YYYY-MM-DD を挿入",
     key: "today date 今日 日付",
     run: (chain) => chain.insertContent(formatLocalIsoDate()),
+  },
+  {
+    name: "現在日時",
+    hint: "YYYY-MM-DD HH:mm を挿入",
+    key: "now time datetime 現在 日時 時刻",
+    run: (chain) => chain.insertContent(formatLocalDateTime()),
+  },
+  {
+    name: "ヒント（コールアウト）",
+    hint: "Tip トーンのコールアウト",
+    key: "tip hint callout ヒント",
+    run: (chain) => chain.setCallout("tip"),
+  },
+  {
+    name: "注意（コールアウト）",
+    hint: "Warning トーンのコールアウト",
+    key: "warning warn alert callout 注意 警告",
+    run: (chain) => chain.setCallout("warning"),
+  },
+  {
+    name: "議事録テンプレート",
+    hint: "日時・参加者・決定事項・To-do を挿入",
+    key: "meeting minutes notes template 議事録 会議 テンプレート",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 2 },
+          content: [{ type: "text", text: `議事録 (${formatLocalIsoDate()})` }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "参加者: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "議題: " }] }] },
+          ],
+        },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "決定事項" }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "" }] }] },
+          ],
+        },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "アクションアイテム" }],
+        },
+        {
+          type: "taskList",
+          content: [
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "" }] }] },
+          ],
+        },
+      ]),
+  },
+  {
+    name: "意思決定ログ (ADR)",
+    hint: "背景・選択肢・結論の雛形を挿入",
+    key: "decision adr log template 意思決定 決定 ログ",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "callout",
+          attrs: { tone: "note" },
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: `決定 (${formatLocalIsoDate()}): ` }] },
+          ],
+        },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "背景・課題" }],
+        },
+        { type: "paragraph" },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "検討した選択肢と結論" }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "案A: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "案B: " }] }] },
+          ],
+        },
+      ]),
   },
 ];
 function matchingCommands(query: string) {

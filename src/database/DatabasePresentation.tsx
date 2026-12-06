@@ -13,6 +13,7 @@ import {
   CalendarDays,
   Columns3,
   Copy,
+  Download,
   Filter,
   LayoutGrid,
   Plus,
@@ -49,6 +50,12 @@ import {
   updateView,
 } from "./model";
 import * as ui from "./database-ui";
+import {
+  aggregationOptionsFor,
+  buildDatabaseCsv,
+  computeColumnAggregation,
+  type ColumnAggregation,
+} from "./table-summary";
 import { FilterBuilder } from "./FilterBuilder";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
@@ -674,6 +681,9 @@ function EditableDatabasePresentation({
   const [propertyType, setPropertyType] = useState<Property["type"]>("text");
   const [propertyOptions, setPropertyOptions] = useState("低,中,高");
   const [newViewType, setNewViewType] = useState<DatabaseViewType>("table");
+  const [aggregations, setAggregations] = useState<
+    Record<string, ColumnAggregation>
+  >({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [failedEdits, setFailedEdits] = useState<
@@ -1325,6 +1335,46 @@ function EditableDatabasePresentation({
             </tr>
           ))}
         </tbody>
+        {rows.length > 0 && (
+          <tfoot className="r3-table-summary">
+            <tr>
+              <td>
+                <span className="r3-summary-count">{rows.length} 件</span>
+              </td>
+              {display.settings.properties.map((property) => {
+                const mode = aggregations[property.id] ?? "none";
+                const result = computeColumnAggregation(rows, property, mode);
+                return (
+                  <td key={property.id}>
+                    <div className="r3-summary-cell">
+                      <select
+                        className="r3-summary-select"
+                        aria-label={`${property.name} の集計`}
+                        value={mode}
+                        onChange={(event) =>
+                          setAggregations((prev) => ({
+                            ...prev,
+                            [property.id]: event.target.value as ColumnAggregation,
+                          }))
+                        }
+                      >
+                        {aggregationOptionsFor(property.type).map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {result && (
+                        <span className="r3-summary-value">{result}</span>
+                      )}
+                    </div>
+                  </td>
+                );
+              })}
+              <td />
+            </tr>
+          </tfoot>
+        )}
       </table>
       {!rows.length && (
         <p className="r3-empty">条件に一致するアイテムがありません。</p>
@@ -1689,6 +1739,27 @@ function EditableDatabasePresentation({
         <span className="r3-db-status" role="status" aria-live="polite">
           {writer.pending ? "ビュー設定を保存中…" : notice}
         </span>
+        <button
+          type="button"
+          title="現在のビューをCSVとして書き出す"
+          onClick={() => {
+            const csv = buildDatabaseCsv(display.settings.properties, visible);
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            const safeName = (view.name || "database").replace(/[\\/:*?"<>|]/g, "_");
+            link.download = `${safeName}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+            setNotice(`CSVを書き出しました（${visible.length}件）`);
+          }}
+        >
+          <Download size={14} aria-hidden="true" />
+          CSV
+        </button>
         <button type="button" onClick={() => setPropertyForm((open) => !open)}>
           ＋ プロパティ
         </button>
