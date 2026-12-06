@@ -77,6 +77,21 @@ type Command = {
   key: string;
   run: (chain: ChainedCommands) => ChainedCommands;
 };
+function formatLocalIsoDate(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+function activeCodeBlockText(editor: TiptapEditor | null): string | null {
+  if (!editor || !editor.isActive("codeBlock")) return null;
+  const { $from } = editor.state.selection;
+  for (let depth = $from.depth; depth >= 0; depth--) {
+    const node = $from.node(depth);
+    if (node.type.name === "codeBlock") return node.textContent;
+  }
+  return null;
+}
 const commands: Command[] = [
   {name: "簡易表", hint: "本文に3行・3列の表を追加", key: "table 表", run: chain => chain.insertSimpleTable()},
   {name: "コールアウト", hint: "メモ・ヒント・注意を目立たせる", key: "callout メモ 注意", run: chain => chain.setCallout()},
@@ -133,6 +148,12 @@ const commands: Command[] = [
     hint: "Divider",
     key: "divider hr",
     run: (chain) => chain.setHorizontalRule(),
+  },
+  {
+    name: "今日の日付",
+    hint: "YYYY-MM-DD を挿入",
+    key: "today date 今日 日付",
+    run: (chain) => chain.insertContent(formatLocalIsoDate()),
   },
 ];
 function matchingCommands(query: string) {
@@ -993,6 +1014,9 @@ export function Editor({
       }
     }
   }
+  const [codeCopied, setCodeCopied] = useState(false);
+  const codeCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (codeCopyTimer.current) clearTimeout(codeCopyTimer.current); }, []);
   const codeLanguage = useEditorState({editor, selector: ({editor: current}) =>
     current?.isActive("codeBlock") ? String(current.getAttributes("codeBlock").language ?? "") : null});
   if (!editor) return null;
@@ -1020,7 +1044,7 @@ export function Editor({
   const filtered = matchingCommands(slash?.query ?? "");
   return (
     <div ref={root} className="editor-root">
-      {codeLanguage != null && <label className="code-block-language">コードの言語
+      {codeLanguage != null && <div className="code-block-toolbar"><label className="code-block-language">コードの言語
         <select value={codeLanguage} disabled={!editable} onChange={event => {
           if (!invalid.current && editor.isEditable && !editor.view.composing && editor.isActive("codeBlock"))
             editor.chain().focus().updateAttributes("codeBlock", {language: event.target.value || null}).run();
@@ -1029,7 +1053,16 @@ export function Editor({
           {codeLanguage && !codeLanguages.includes(codeLanguage) && <option>{codeLanguage}</option>}
           {codeLanguages.map(language => <option key={language}>{language}</option>)}
         </select>
-      </label>}
+      </label>
+      <button type="button" className="code-block-copy" onClick={() => {
+        const text = activeCodeBlockText(editor);
+        if (text == null || !navigator.clipboard?.writeText) return;
+        void navigator.clipboard.writeText(text).then(() => {
+          setCodeCopied(true);
+          if (codeCopyTimer.current) clearTimeout(codeCopyTimer.current);
+          codeCopyTimer.current = setTimeout(() => setCodeCopied(false), 1500);
+        }).catch(() => {});
+      }}>{codeCopied ? "コピー済み" : "コードをコピー"}</button></div>}
       <details
         ref={editMenu}
         className="editor-edit"

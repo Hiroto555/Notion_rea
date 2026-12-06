@@ -82,13 +82,13 @@ function fakeEditor(
 }
 
 const makeActions = (): EditorUiActions & {
-  onLink: ReturnType<typeof vi.fn>;
-  selectNestedAtCursor: ReturnType<typeof vi.fn>;
-  onError: ReturnType<typeof vi.fn>;
+  onLink: ReturnType<typeof vi.fn<() => void>>;
+  selectNestedAtCursor: ReturnType<typeof vi.fn<() => void>>;
+  onError: ReturnType<typeof vi.fn<(error: unknown) => void>>;
 } => ({
-  onLink: vi.fn(),
-  selectNestedAtCursor: vi.fn(),
-  onError: vi.fn(),
+  onLink: vi.fn<() => void>(),
+  selectNestedAtCursor: vi.fn<() => void>(),
+  onError: vi.fn<(error: unknown) => void>(),
 });
 
 describe("selectionToolbarVisible", () => {

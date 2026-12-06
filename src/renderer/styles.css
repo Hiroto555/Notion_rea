@@ -2742,8 +2742,27 @@ kbd {
 
 .conflict-recovery-details[open] { position: fixed; z-index: 80; top: 58px; right: 20px; bottom: 20px; width: min(880px, calc(100vw - 40px)); max-width: none; margin: 0; overflow: auto; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 
+.code-block-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .code-block-language { display: flex; align-items: center; gap: .5rem; color: var(--text-soft); }
+.code-block-copy { font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text-soft); }
+.code-block-copy:hover { color: var(--text); background: var(--hover); }
 .folio-editor pre .hljs-keyword, .folio-editor pre .hljs-literal { color: var(--accent-strong); font-weight: 600; }
 .folio-editor pre .hljs-string, .folio-editor pre .hljs-number { color: var(--code-text); }
 .folio-editor pre .hljs-comment { color: var(--text-soft); font-style: italic; }
 .folio-editor pre .hljs-title, .folio-editor pre .hljs-attr { color: var(--accent); }
+
+.palette-commands { border-top: 1px solid var(--line); padding: 6px 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+.palette-command-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 10px; border-radius: var(--radius); text-align: left; }
+.palette-command-item.selected, .palette-command-item:hover { background: var(--hover); }
+.palette-command-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.palette-command-main strong { font-size: 13px; font-weight: 600; color: var(--text); }
+.palette-command-main small { font-size: 11px; color: var(--muted); }
+.palette-command-item kbd { font-size: 11px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); background: var(--surface); }
+
+.shortcuts-modal-body { display: flex; flex-direction: column; gap: 16px; padding: 4px 2px 8px; max-height: 62vh; overflow-y: auto; }
+.shortcut-group h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+.shortcut-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: var(--radius); font-size: 13px; color: var(--text); }
+.shortcut-row:nth-child(odd) { background: var(--surface-subtle, rgba(0, 0, 0, 0.02)); }
+.shortcut-keys { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.shortcut-keys kbd { font-size: 11px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--text-soft); font-family: inherit; }

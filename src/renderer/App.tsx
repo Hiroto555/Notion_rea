@@ -1,9 +1,14 @@
 import { ErrorBoundary } from "./ErrorBoundary";
+import { filterPaletteCommands, clampPaletteIndex, type PaletteCommand } from "./command-palette";
+import { KEYBOARD_SHORTCUT_GROUPS } from "./shortcuts-catalog";
+import { computeDocumentStats, formatReadingTime, localStorageLabel } from "./document-stats";
 import { attachmentPayload } from "../editor/external-attachments";
 import type { AttachedFile } from "../shared/assets";
 import { SaveScheduler } from "./save-scheduler";
 import {createPortal} from "react-dom";
-import {SharedWorkbench} from "./shared/SharedWorkbench";
+const SharedWorkbench = lazy(() =>
+  import("./shared/SharedWorkbench").then((mod) => ({ default: mod.SharedWorkbench })),
+);
 import { WorkspaceConflictRecoveryPanel } from "./WorkspaceConflictRecoveryPanel";
 import { conflictRecoveryPort } from "./conflict-recovery-port";
 import { Slice } from "@tiptap/pm/model";
@@ -40,7 +45,8 @@ import {
 import type { BackupPreview, BackupRestored } from "../shared/workspace-backup";
 import { SearchResults } from "./SearchPanel";
 import { exportMarkdown, importMarkdown } from "../document-io/markdown";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Editor as CoreEditor } from "@tiptap/core";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import {
@@ -71,7 +77,7 @@ import {
   Database as DatabaseIcon,
   X,
 } from "lucide-react";
-import { Editor } from "../editor/Editor";
+import { Editor, extensions } from "../editor/Editor";
 import { syncEditorTextSelection } from "../editor/dom-selection";
 import { DialogFrame } from "./Modal";
 import { recoveryContent } from "../shared/recovery";
@@ -141,7 +147,7 @@ const icons = [
   "🔬",
 ];
 type Dialog =
-  "search" | "templates" | "trash" | "move" | "history" | "link" | null;
+  "search" | "templates" | "trash" | "move" | "history" | "link" | "shortcuts" | null;
 export function App({
   api: appApi,
   desktopCompatibility,
@@ -1229,6 +1235,9 @@ export function App({
       } else if (k === "s") {
         e.preventDefault();
         setNotice("変更は自動保存されます");
+      } else if (k === "/") {
+        e.preventDefault();
+        setDialog("shortcuts");
       }
     };
     const unload = (e: BeforeUnloadEvent) => {
@@ -1711,8 +1720,6 @@ export function App({
         content: string;
       } | null>({ type: "import" });
       if (!file) return;
-      const { Editor: CoreEditor } = await import("@tiptap/core");
-      const { extensions } = await import("../editor/Editor");
       const imported = [".md", ".markdown"].includes(file.format)
         ? importMarkdown(file.name, file.content) : { title: file.name, body: file.content };
       if ([".md", ".markdown"].includes(file.format)) assertSupportedRichMarkdown(imported.body);
@@ -2116,6 +2123,95 @@ export function App({
       </main>
     );
   const webLink = dialog === "link" ? normalizeWebLink(query) : null;
+  const paletteCommands: PaletteCommand[] = [
+    {
+      id: "new-page",
+      label: "新しいページを作成",
+      description: "空白ページを追加します",
+      shortcut: "⌘N",
+      keywords: ["new", "page", "create", "新規", "ページ", "作成"],
+    },
+    {
+      id: "new-database",
+      label: "新しいデータベースを作成",
+      description: "表・ボード・カレンダー・ギャラリーで管理できるDBを作成します",
+      keywords: ["new", "database", "db", "テーブル", "ボード", "データベース"],
+    },
+    {
+      id: "toggle-theme",
+      label: theme === "light" ? "ダークテーマに切り替え" : "ライトテーマに切り替え",
+      description: "外観のライト / ダークを切り替えます",
+      shortcut: "⌘⇧L",
+      keywords: ["theme", "dark", "light", "ダーク", "ライト", "テーマ"],
+    },
+    {
+      id: "toggle-sidebar",
+      label: sidebar ? "サイドバーを隠す" : "サイドバーを表示",
+      description: "左側のページツリーを表示 / 非表示にします",
+      shortcut: "⌘\\",
+      keywords: ["sidebar", "tree", "サイドバー", "ツリー"],
+    },
+    {
+      id: "toggle-inspector",
+      label: inspector ? "ページ情報を閉じる" : "ページ情報を表示",
+      description: "文字数・アウトライン・バックリンクを確認します",
+      keywords: ["inspector", "outline", "backlinks", "情報", "アウトライン", "文字数"],
+      disabled: !page,
+    },
+    {
+      id: "open-templates",
+      label: "テンプレートから作成",
+      description: "会議ノート・日次ログなどのテンプレートを選びます",
+      keywords: ["template", "templates", "テンプレート"],
+    },
+    {
+      id: "open-history",
+      label: "変更履歴を見る",
+      description: "現在のページの過去の版を確認・復元します",
+      keywords: ["history", "version", "履歴", "バージョン"],
+      disabled: !page || recordIds.has(page.id) || !!page.documentError,
+    },
+    {
+      id: "open-trash",
+      label: "ゴミ箱を開く",
+      description: "削除したページの復元または完全削除を行います",
+      keywords: ["trash", "delete", "restore", "ゴミ箱", "復元"],
+    },
+    {
+      id: "import-page",
+      label: "Markdown / HTML をインポート",
+      description: "外部ファイルから新しいページを作成します",
+      keywords: ["import", "markdown", "html", "インポート", "取り込み"],
+    },
+    {
+      id: "open-backup",
+      label: "バックアップと復元を開く",
+      description: "ワークスペースの完全バックアップ作成・復元を行います",
+      keywords: ["backup", "restore", "バックアップ", "復元"],
+    },
+    {
+      id: "open-shortcuts",
+      label: "キーボードショートカット一覧",
+      description: "操作ショートカットとMarkdown記法を確認します",
+      shortcut: "⌘/",
+      keywords: ["shortcut", "shortcuts", "keyboard", "help", "ショートカット", "ヘルプ"],
+    },
+  ];
+  const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
+  const runPaletteCommand = (commandId: string) => {
+    setDialog(null);
+    if (commandId === "new-page") void safe(() => create());
+    else if (commandId === "new-database") openNewDatabase();
+    else if (commandId === "toggle-theme") toggleTheme();
+    else if (commandId === "toggle-sidebar") setSidebar((v) => !v);
+    else if (commandId === "toggle-inspector") setInspector((v) => !v);
+    else if (commandId === "open-templates") setDialog("templates");
+    else if (commandId === "open-history") openHistory();
+    else if (commandId === "open-trash") setDialog("trash");
+    else if (commandId === "import-page") void importPage();
+    else if (commandId === "open-backup") setBackupOpen(true);
+    else if (commandId === "open-shortcuts") setDialog("shortcuts");
+  };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
   const findTotal = findEditor ? findText(findEditor.state.doc, pageFind).length : 0;
   const findBar = (
@@ -2131,7 +2227,7 @@ export function App({
   );
   return (
     <div className="app-shell" inert={sharedOpen || workspaceBusy}>
-      {sharedOpen&&createPortal(<SharedWorkbench privatePages={pages.filter(page=>page.deletedAt===null).map(page=>({id:page.id,title:page.title,kind:recordDatabaseIdsRef.current.has(page.id)?"database" as const:recordIds.has(page.id)?"record" as const:"page" as const}))} api={appApi.shared} onClose={()=>setSharedOpen(false)} />,document.body)}
+      {sharedOpen&&createPortal(<Suspense fallback={null}><SharedWorkbench privatePages={pages.filter(page=>page.deletedAt===null).map(page=>({id:page.id,title:page.title,kind:recordDatabaseIdsRef.current.has(page.id)?"database" as const:recordIds.has(page.id)?"record" as const:"page" as const}))} api={appApi.shared} onClose={()=>setSharedOpen(false)} /></Suspense>,document.body)}
       <div className="r6-recovery-status" role="status" data-recovery-state={recoveryError ? "error" : recoveryStatus?.state ?? "saved"}>
         {recoveryError || recoveryStatus?.state === "error" ? <><span>復旧用保存に失敗: {recoveryError || recoveryStatus?.error}</span><span>画面内に未保存入力を保持しています。新しい保存は確認できていません。入力の確認・救出を行ってください。</span></> :
           recoveryStatus?.state === "saving" ? "復旧用保存中" : "復旧用保存済み"}
@@ -3020,10 +3116,22 @@ export function App({
                   <dd>
                     {page.documentError
                       ? "—"
-                      : textOf(page.doc).length.toLocaleString()}
+                      : computeDocumentStats(page.doc).characters.toLocaleString()}
+                  </dd>
+                  <dt>ブロック数</dt>
+                  <dd>
+                    {page.documentError
+                      ? "—"
+                      : computeDocumentStats(page.doc).blocks.toLocaleString()}
+                  </dd>
+                  <dt>読了目安</dt>
+                  <dd>
+                    {page.documentError
+                      ? "—"
+                      : formatReadingTime(computeDocumentStats(page.doc).readingMinutes)}
                   </dd>
                   <dt>保存先</dt>
-                  <dd>このMac</dd>
+                  <dd>{localStorageLabel()}</dd>
                 </dl>
               </section>
               <section className="inspector-section">
@@ -3100,7 +3208,9 @@ export function App({
                     ? "変更履歴"
                     : dialog === "trash"
                       ? "ゴミ箱"
-                      : "テンプレート"
+                      : dialog === "shortcuts"
+                        ? "キーボードショートカット"
+                        : "テンプレート"
           }
           onClose={() => setDialog(null)}
           restoreFocus={restoreDialogFocus}
@@ -3131,9 +3241,8 @@ export function App({
                       return;
                     if (e.key === "ArrowDown") {
                       e.preventDefault();
-                      setSearchIndex((i) =>
-                        Math.min(i + 1, results.length - 1),
-                      );
+                      const total = dialog === "search" ? results.length + matchedPaletteCommands.length : results.length;
+                      setSearchIndex((i) => clampPaletteIndex(i + 1, total));
                     }
                     if (e.key === "ArrowUp") {
                       e.preventDefault();
@@ -3148,6 +3257,12 @@ export function App({
                         if (dialog === "link") {
                           applyPageLink(results[searchIndex]);
                         } else select(results[searchIndex].id);
+                      } else if (dialog === "search") {
+                        const cmd = matchedPaletteCommands[searchIndex - results.length];
+                        if (cmd) {
+                          e.preventDefault();
+                          runPaletteCommand(cmd.id);
+                        }
                       }
                     }
                   }}
@@ -3180,6 +3295,31 @@ export function App({
               )}
               <SearchResults results={results} query={query} searchIndex={searchIndex}
                 onSelect={(p) => { if (dialog === "link") applyPageLink(p); else select(p.id); }} />
+              {dialog === "search" && matchedPaletteCommands.length > 0 && (
+                <div className="palette-commands" role="listbox" aria-label="コマンド候補">
+                  <div className="menu-caption">コマンド</div>
+                  {matchedPaletteCommands.map((cmd, idx) => {
+                    const itemIndex = results.length + idx;
+                    return (
+                      <button
+                        key={cmd.id}
+                        type="button"
+                        role="option"
+                        aria-selected={searchIndex === itemIndex}
+                        className={"palette-command-item" + (searchIndex === itemIndex ? " selected" : "")}
+                        onMouseEnter={() => setSearchIndex(itemIndex)}
+                        onClick={() => runPaletteCommand(cmd.id)}
+                      >
+                        <span className="palette-command-main">
+                          <strong>{cmd.label}</strong>
+                          <small>{cmd.description}</small>
+                        </span>
+                        {cmd.shortcut && <kbd>{cmd.shortcut}</kbd>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {dialog === "search" && (
                 <div className="palette-actions">
                   <button
@@ -3225,7 +3365,9 @@ export function App({
                       ? "変更履歴"
                       : dialog === "trash"
                         ? "ゴミ箱"
-                        : "新しいページのはじまり"}
+                        : dialog === "shortcuts"
+                          ? "キーボードショートカット"
+                          : "新しいページのはじまり"}
                 </h3>
                 <button
                   className="modal-close"
@@ -3330,6 +3472,27 @@ export function App({
                   ) : (
                     <p className="empty">ゴミ箱は空です</p>
                   )}
+                </div>
+              )}
+              {dialog === "shortcuts" && (
+                <div className="shortcuts-modal-body">
+                  {KEYBOARD_SHORTCUT_GROUPS.map((group) => (
+                    <section key={group.id} className="shortcut-group">
+                      <h4>{group.title}</h4>
+                      <ul>
+                        {group.items.map((item) => (
+                          <li key={group.id + ":" + item.label} className="shortcut-row">
+                            <span>{item.label}</span>
+                            <span className="shortcut-keys">
+                              {item.keys.map((key, idx) => (
+                                <kbd key={idx}>{key}</kbd>
+                              ))}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
                 </div>
               )}
               {dialog === "history" && (

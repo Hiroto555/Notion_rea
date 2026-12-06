@@ -33,6 +33,33 @@ import type {
 } from "../src/platform/private-persistence";
 import { NativePrivatePersistenceError } from "../src/platform/windows/private-persistence";
 
+// No real sockets: createServer is stubbed to an EventEmitter that never
+// accepts connections.
+vi.mock("node:http", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:http")>();
+  const { EventEmitter } = await import("node:events");
+  class FakeServer extends EventEmitter {
+    listening = false;
+    requestTimeout = 0;
+    headersTimeout = 0;
+    listen(_port?: number, _host?: string, cb?: () => void) {
+      this.listening = true;
+      if (cb) queueMicrotask(cb);
+      return this;
+    }
+    address() {
+      return { port: 18234 };
+    }
+    close(cb?: (e?: Error) => void) {
+      this.listening = false;
+      if (cb) queueMicrotask(() => cb());
+      return this;
+    }
+    closeAllConnections() {}
+  }
+  return { ...actual, createServer: () => new FakeServer() };
+});
+
 // Explicitly untrusted contract tests only: disposable POSIX trees, SAB leases
 // and a stubbed HTTP server — never Windows OS acceptance. No real sockets.
 const roots: string[] = [];
@@ -352,33 +379,6 @@ describe.skipIf(process.platform === "win32")(
         expect(readFileSync(family.dbPath(directory))).toEqual(before);
       });
     }
-
-    // No real sockets: createServer is stubbed to an EventEmitter that never
-    // accepts connections.
-    vi.mock("node:http", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:http")>();
-      const { EventEmitter } = await import("node:events");
-      class FakeServer extends EventEmitter {
-        listening = false;
-        requestTimeout = 0;
-        headersTimeout = 0;
-        listen(_port?: number, _host?: string, cb?: () => void) {
-          this.listening = true;
-          if (cb) queueMicrotask(cb);
-          return this;
-        }
-        address() {
-          return { port: 18234 };
-        }
-        close(cb?: (e?: Error) => void) {
-          this.listening = false;
-          if (cb) queueMicrotask(() => cb());
-          return this;
-        }
-        closeAllConnections() {}
-      }
-      return { ...actual, createServer: () => new FakeServer() };
-    });
 
     const serverOptions = (dbPath: string, events: string[]) => {
         // The host contract requires the database file to already exist —

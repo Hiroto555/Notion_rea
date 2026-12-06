@@ -1,0 +1,54 @@
+export interface ShortcutItem {
+  keys: string[];
+  label: string;
+}
+
+export interface ShortcutGroup {
+  id: string;
+  title: string;
+  items: ShortcutItem[];
+}
+
+export const KEYBOARD_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
+  {
+    id: "workspace",
+    title: "ワークスペース・移動",
+    items: [
+      { keys: ["⌘", "K"], label: "コマンドパレット・全文検索を開く" },
+      { keys: ["⌘", "P"], label: "ページをすばやく検索して移動" },
+      { keys: ["⌘", "N"], label: "新しいページを作成" },
+      { keys: ["⌘", "\\"], label: "サイドバーを表示 / 非表示" },
+      { keys: ["⌘", "["], label: "前のページに戻る" },
+      { keys: ["⌘", "]"], label: "次のページに進む" },
+      { keys: ["⌘", "⇧", "L"], label: "ライト / ダークテーマを切り替え" },
+      { keys: ["⌘", "/"], label: "キーボードショートカット一覧を開く" },
+    ],
+  },
+  {
+    id: "editor",
+    title: "編集・検索",
+    items: [
+      { keys: ["⌘", "F"], label: "ページ内を検索" },
+      { keys: ["⌘", "B"], label: "太字" },
+      { keys: ["⌘", "I"], label: "斜体" },
+      { keys: ["⌘", "K"], label: "選択テキストにリンクを設定" },
+      { keys: ["⌘", "Z"], label: "元に戻す（Undo）" },
+      { keys: ["⌘", "⇧", "Z"], label: "やり直す（Redo）" },
+      { keys: ["Esc"], label: "ダイアログ・メニュー・検索バーを閉じる" },
+    ],
+  },
+  {
+    id: "markdown",
+    title: "スラッシュコマンド・Markdown",
+    items: [
+      { keys: ["/"], label: "ブロック挿入メニューを開く" },
+      { keys: ["/callout"], label: "コールアウト（メモ・ヒント・注意）を挿入" },
+      { keys: ["/table"], label: "簡易表を挿入" },
+      { keys: ["# "], label: "見出し 1（## / ### で見出し 2・3）" },
+      { keys: ["- "], label: "箇条書きリスト" },
+      { keys: ["[] "], label: "To-do チェックリスト" },
+      { keys: ["> "], label: "トグルブロック" },
+      { keys: ["| "], label: "引用ブロック" },
+    ],
+  },
+];
