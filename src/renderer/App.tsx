@@ -144,6 +144,18 @@ import {
   saveWritingGoals,
 } from "./writing-goals";
 import { collectExpandableParentIds, filterSidebarTree } from "./sidebar-filter";
+import {
+  addTagToPage,
+  loadPageTags,
+  removeTagFromPage,
+  savePageTags,
+} from "./page-tags";
+import { PageTagsBar } from "./PageTagsBar";
+import {
+  computeWorkspaceInsights,
+  findUnlinkedMentions,
+} from "./workspace-insights";
+import { WorkspaceInsightsModal } from "./WorkspaceInsightsModal";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
 import { Database } from "../database/Database";
 import {
@@ -251,6 +263,24 @@ export function App({
     setLockedPageIds((prev) => {
       const next = toggleLockedPageId(prev, pageId);
       saveLockedPageIds(next);
+      return next;
+    });
+  }, []);
+  const [pageTags, setPageTags] = useState<Record<string, string[]>>(() =>
+    loadPageTags(),
+  );
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const addPageTag = useCallback((pageId: string, rawTag: string) => {
+    setPageTags((prev) => {
+      const next = addTagToPage(prev, pageId, rawTag);
+      savePageTags(next);
+      return next;
+    });
+  }, []);
+  const removePageTag = useCallback((pageId: string, tag: string) => {
+    setPageTags((prev) => {
+      const next = removeTagFromPage(prev, pageId, tag);
+      savePageTags(next);
       return next;
     });
   }, []);
@@ -2378,6 +2408,12 @@ export function App({
       keywords: ["goal", "target", "word", "char", "count", "目標", "文字数", "執筆"],
       disabled: !page || page.kind !== "page",
     },
+    {
+      id: "open-insights",
+      label: "ワークスペース統計・インサイトを開く",
+      description: "総ページ数・総文字数・人気タグ・最近の更新を一覧表示します",
+      keywords: ["insights", "analytics", "stats", "dashboard", "tags", "統計", "インサイト", "タグ"],
+    },
   ];
   const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
   const runPaletteCommand = (commandId: string) => {
@@ -2422,6 +2458,8 @@ export function App({
       const next = idx === -1 ? WRITING_GOAL_PRESETS[1] : idx + 1 < WRITING_GOAL_PRESETS.length ? WRITING_GOAL_PRESETS[idx + 1] : null;
       setPageWritingGoal(page.id, next);
       setNotice(next ? `執筆目標を ${next.toLocaleString()} 文字に設定しました` : "執筆目標を解除しました");
+    } else if (commandId === "open-insights") {
+      setInsightsOpen(true);
     }
   };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
@@ -3260,6 +3298,16 @@ export function App({
                       body.commands.focus("start");
                     }}
                   />
+                  <PageTagsBar
+                    tags={pageTags[page.id] ?? []}
+                    locked={isPageLocked}
+                    onAddTag={(tag) => addPageTag(page.id, tag)}
+                    onRemoveTag={(tag) => removePageTag(page.id, tag)}
+                    onSelectTag={(tag) => {
+                      setSidebarFilter(tag);
+                      setSidebar(true);
+                    }}
+                  />
                   {findOpen && !recordView && !page.documentError && findBar}
                   {page.kind === "database" && page.database && !page.documentError && !recordDatabaseIdsRef.current.has(page.id) && <div className="r6-database-tools">
                     <button type="button" onClick={() => void openStructural("migration", page.id)}>旧DBをページ形式へ移行</button>
@@ -3519,6 +3567,33 @@ export function App({
                 )}
               </section>
               <BacklinksPanel groups={backlinks} onNavigate={navigateBacklink} />
+              {(() => {
+                const linkedIds = new Set(backlinks.map((g) => g.pageId));
+                const unlinked = findUnlinkedMentions(page, pages, linkedIds);
+                if (!unlinked.length) return null;
+                return (
+                  <section className="inspector-section">
+                    <h3 className="inspector-label">
+                      未リンクの言及 ({unlinked.length})
+                    </h3>
+                    <div className="unlinked-mentions-list">
+                      {unlinked.map((m) => (
+                        <button
+                          key={m.pageId}
+                          type="button"
+                          className="unlinked-mention-row"
+                          onClick={() => select(m.pageId)}
+                        >
+                          <strong>
+                            {m.icon} {m.title}
+                          </strong>
+                          <span>{m.snippet}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })()}
               <button className="history-link" onClick={openHistory} disabled={!page || recordIds.has(page.id) || !!page.documentError}>
                 <History size={14} aria-hidden="true" />
                 変更履歴を見る
@@ -3540,6 +3615,17 @@ export function App({
           <Check size={15} />
           {notice}
         </div>
+      )}
+      {insightsOpen && (
+        <WorkspaceInsightsModal
+          insights={computeWorkspaceInsights(pages, lockedPageIds, pageTags)}
+          onSelectPage={(id) => select(id)}
+          onSelectTag={(tag) => {
+            setSidebarFilter(tag);
+            setSidebar(true);
+          }}
+          onClose={() => setInsightsOpen(false)}
+        />
       )}
       {newDatabaseOpen && <NewDatabaseDialog title={newDatabaseTitle} onTitle={setNewDatabaseTitle}
         state={databaseCreating.current ? "saving" : databaseCreation.current?.state ?? "idle"}
