@@ -165,6 +165,10 @@ import {
   saveOpenTabs,
 } from "./page-tabs";
 import { PageTabsBar } from "./PageTabsBar";
+import {
+  CommandPaletteFooterExtras,
+  CommandPaletteHeaderExtras,
+} from "./CommandPaletteBody";
 import { buildPrintReadyHtml } from "./page-export-html";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
 import { Database } from "../database/Database";
@@ -3792,59 +3796,23 @@ export function App({
                   <button type="button" onClick={removeLink}>リンクを解除</button>
                 </div>
               )}
-              {dialog === "search" && !query && recentPages.length > 0 && (
-                <div className="palette-recent" role="group" aria-label="最近開いたページ">
-                  <div className="menu-caption">最近開いたページ</div>
-                  <div className="palette-recent-chips">
-                    {recentPages.slice(0, 5).map((rp) => (
-                      <button
-                        key={rp.id}
-                        type="button"
-                        className="palette-recent-chip"
-                        onClick={() => select(rp.id)}
-                      >
-                        <span>{rp.icon || "📄"}</span>
-                        <span>{rp.title || "無題"}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
               {dialog === "search" && (
-                <div className="palette-filter-bar" role="group" aria-label="検索フィルタ">
-                  {(
-                    [
-                      ["all", "すべて"],
-                      ["page", "ページ"],
-                      ["database", "DB"],
-                      ["favorite", "★ お気に入り"],
-                    ] as const
-                  ).map(([kind, label]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      aria-pressed={searchKind === kind}
-                      className={"palette-filter-chip" + (searchKind === kind ? " active" : "")}
-                      onClick={() => {
-                        setSearchKind(kind);
-                        setSearchIndex(0);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="palette-filter-chip palette-sort-chip"
-                    onClick={() =>
-                      setSearchSort((mode) =>
-                        mode === "relevance" ? "updated" : "relevance",
-                      )
-                    }
-                  >
-                    並び順: {searchSort === "updated" ? "更新日順" : "関連度"}
-                  </button>
-                </div>
+                <CommandPaletteHeaderExtras
+                  query={query}
+                  recentPages={recentPages}
+                  searchKind={searchKind}
+                  searchSort={searchSort}
+                  onSelectPage={(id) => select(id)}
+                  onChangeKind={(kind) => {
+                    setSearchKind(kind);
+                    setSearchIndex(0);
+                  }}
+                  onToggleSort={() =>
+                    setSearchSort((mode) =>
+                      mode === "relevance" ? "updated" : "relevance",
+                    )
+                  }
+                />
               )}
               <div className="menu-caption">
                 {query ? "検索結果" : "すべてのページ"}
@@ -3860,52 +3828,18 @@ export function App({
               )}
               <SearchResults results={filteredResults} query={query} searchIndex={searchIndex}
                 onSelect={(p) => { if (dialog === "link") applyPageLink(p); else select(p.id); }} />
-              {dialog === "search" && matchedPaletteCommands.length > 0 && (
-                <div className="palette-commands" role="listbox" aria-label="コマンド候補">
-                  <div className="menu-caption">コマンド</div>
-                  {matchedPaletteCommands.map((cmd, idx) => {
-                    const itemIndex = filteredResults.length + idx;
-                    return (
-                      <button
-                        key={cmd.id}
-                        type="button"
-                        role="option"
-                        aria-selected={searchIndex === itemIndex}
-                        className={"palette-command-item" + (searchIndex === itemIndex ? " selected" : "")}
-                        onMouseEnter={() => setSearchIndex(itemIndex)}
-                        onClick={() => runPaletteCommand(cmd.id)}
-                      >
-                        <span className="palette-command-main">
-                          <strong>{cmd.label}</strong>
-                          <small>{cmd.description}</small>
-                        </span>
-                        {cmd.shortcut && <kbd>{cmd.shortcut}</kbd>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
               {dialog === "search" && (
-                <div className="palette-actions">
-                  <button
-                    title="新しいページ (⌘N)"
-                    onClick={() => safe(() => create())}
-                  >
-                    <Plus size={14} />
-                    ページを作成
-                  </button>
-                  <button
-                    title="新しいデータベース"
-                    onClick={openNewDatabase}
-                  >
-                    <DatabaseIcon size={14} />
-                    データベース
-                  </button>
-                  <button title="テーマを切り替え (⌘⇧L)" onClick={toggleTheme}>
-                    {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
-                    テーマ
-                  </button>
-                </div>
+                <CommandPaletteFooterExtras
+                  commands={matchedPaletteCommands}
+                  resultsOffset={filteredResults.length}
+                  searchIndex={searchIndex}
+                  theme={theme}
+                  onHoverIndex={setSearchIndex}
+                  onRunCommand={runPaletteCommand}
+                  onCreatePage={() => safe(() => create())}
+                  onCreateDatabase={openNewDatabase}
+                  onToggleTheme={toggleTheme}
+                />
               )}
               <footer className="search-footer">
                 <span className="search-hint">

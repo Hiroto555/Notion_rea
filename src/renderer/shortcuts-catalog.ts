@@ -29,7 +29,7 @@ export const KEYBOARD_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     id: "editor",
     title: "編集・検索",
     items: [
-      { keys: ["⌘", "F"], label: "ページ内を検索" },
+      { keys: ["⌘", "F"], label: "ページ内を検索・置換" },
       { keys: ["⌘", "B"], label: "太字" },
       { keys: ["⌘", "I"], label: "斜体" },
       { keys: ["⌘", "K"], label: "選択テキストにリンクを設定" },
@@ -46,7 +46,10 @@ export const KEYBOARD_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: "スラッシュコマンド・Markdown",
     items: [
       { keys: ["/"], label: "ブロック挿入メニューを開く" },
-      { keys: ["/callout"], label: "コールアウト（メモ・ヒント・注意）を挿入" },
+      { keys: ["/toc"], label: "見出しから目次リストを自動挿入" },
+      { keys: ["/today"], label: "今日の日付 (/now で現在日時) を挿入" },
+      { keys: ["/meeting"], label: "議事録・意思決定(/decision)・バグ(/bug)・1on1(/1on1)雛形" },
+      { keys: ["/callout"], label: "コールアウト（メモ・ヒント/tip・注意/warning）を挿入" },
       { keys: ["/table"], label: "簡易表を挿入" },
       { keys: ["# "], label: "見出し 1（## / ### で見出し 2・3）" },
       { keys: ["- "], label: "箇条書きリスト" },
