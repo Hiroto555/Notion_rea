@@ -136,6 +136,13 @@ import { setFindHighlight } from "../editor/find-highlight";
 import { describeDocumentLink, documentLinkClickAction, normalizeWebLink, parseDocumentLink } from "./document-links";
 import { pageFindLabel, revealPageFindIndex, stepPageFind } from "./page-find";
 import { PageFindBar } from "./PageFindBar";
+import { replaceAllInEditor, replaceOneInEditor } from "../editor/find-replace";
+import {
+  WRITING_GOAL_PRESETS,
+  computeWritingGoalProgress,
+  loadWritingGoals,
+  saveWritingGoals,
+} from "./writing-goals";
 import { collectExpandableParentIds, filterSidebarTree } from "./sidebar-filter";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
 import { Database } from "../database/Database";
@@ -248,6 +255,18 @@ export function App({
     });
   }, []);
   const [sidebarFilter, setSidebarFilter] = useState("");
+  const [writingGoals, setWritingGoals] = useState<Record<string, number>>(() =>
+    loadWritingGoals(),
+  );
+  const setPageWritingGoal = useCallback((pageId: string, target: number | null) => {
+    setWritingGoals((prev) => {
+      const next = { ...prev };
+      if (target && target > 0) next[pageId] = target;
+      else delete next[pageId];
+      saveWritingGoals(next);
+      return next;
+    });
+  }, []);
   const updateReadingPrefs = useCallback(
     (patch: Partial<ReadingPreferences>) => {
       setReadingPrefs((prev) => {
@@ -2349,6 +2368,16 @@ export function App({
       description: "ネストした階層ページをまとめて閉じます",
       keywords: ["collapse", "tree", "sidebar", "折りたたむ", "すべて閉じる"],
     },
+    {
+      id: "cycle-writing-goal",
+      label:
+        page && writingGoals[page.id]
+          ? `執筆目標を切り替え（現在 ${writingGoals[page.id].toLocaleString()}文字）`
+          : "このページの執筆文字数目標を設定",
+      description: "500 / 1,000 / 2,000 / 3,000 / 5,000文字の目標バーを切り替えます",
+      keywords: ["goal", "target", "word", "char", "count", "目標", "文字数", "執筆"],
+      disabled: !page || page.kind !== "page",
+    },
   ];
   const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
   const runPaletteCommand = (commandId: string) => {
@@ -2387,6 +2416,12 @@ export function App({
       expandAllSidebar();
     } else if (commandId === "collapse-all-tree") {
       collapseAllSidebar();
+    } else if (commandId === "cycle-writing-goal" && page) {
+      const current = writingGoals[page.id];
+      const idx = current ? WRITING_GOAL_PRESETS.indexOf(current as (typeof WRITING_GOAL_PRESETS)[number]) : -1;
+      const next = idx === -1 ? WRITING_GOAL_PRESETS[1] : idx + 1 < WRITING_GOAL_PRESETS.length ? WRITING_GOAL_PRESETS[idx + 1] : null;
+      setPageWritingGoal(page.id, next);
+      setNotice(next ? `執筆目標を ${next.toLocaleString()} 文字に設定しました` : "執筆目標を解除しました");
     }
   };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
@@ -2400,6 +2435,15 @@ export function App({
       onShow={() => stepFind(0, true)}
       onClose={closeFind}
       isComposing={() => composition.current}
+      canReplace={!isPageLocked}
+      onReplaceOne={(replacement) => {
+        const res = replaceOneInEditor(currentEditor(), pageFind, replacement, findIndex);
+        if (res.replaced) setNotice(`1件置換しました（残り ${res.remaining} 件）`);
+      }}
+      onReplaceAll={(replacement) => {
+        const res = replaceAllInEditor(currentEditor(), pageFind, replacement);
+        if (res.replaced) setNotice(`${res.replaced}件をすべて置換しました`);
+      }}
     />
   );
   return (
@@ -3044,6 +3088,29 @@ export function App({
                     </button>
                   </div>
                 )}
+                {page.kind === "page" && writingGoals[page.id] && (() => {
+                  const stats = computeDocumentStats(page.doc);
+                  const prog = computeWritingGoalProgress(stats.characters, writingGoals[page.id]);
+                  return (
+                    <div className={"writing-goal-bar" + (prog.completed ? " is-complete" : "")}>
+                      <div className="writing-goal-meta">
+                        <span>
+                          {prog.completed ? "目標達成！" : "執筆目標"} {prog.current.toLocaleString()} / {prog.target.toLocaleString()} 文字（{prog.percent}%）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPageWritingGoal(page.id, null)}
+                          aria-label="執筆目標を解除"
+                        >
+                          解除
+                        </button>
+                      </div>
+                      <div className="writing-goal-track">
+                        <div className="writing-goal-fill" style={{ width: `${prog.percent}%` }} />
+                      </div>
+                    </div>
+                  );
+                })()}
                 {page.cover && (
                   <div
                     className={

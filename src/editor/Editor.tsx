@@ -79,7 +79,7 @@ type Command = {
   name: string;
   hint: string;
   key: string;
-  run: (chain: ChainedCommands) => ChainedCommands;
+  run: (chain: ChainedCommands, editor?: TiptapEditor) => ChainedCommands;
 };
 function formatLocalIsoDate(date = new Date()): string {
   const year = date.getFullYear();
@@ -257,6 +257,104 @@ const commands: Command[] = [
         },
       ]),
   },
+  {
+    name: "目次を挿入 (/toc)",
+    hint: "現在のページの見出しから目次リストを生成",
+    key: "toc table of contents outline index 目次 アウトライン 見出し",
+    run: (chain, editor) => {
+      const headings: { level: number; text: string }[] = [];
+      editor?.state.doc.descendants((node) => {
+        if (node.type.name === "heading") {
+          const text = node.textContent.trim();
+          if (text) {
+            headings.push({
+              level: Number(node.attrs?.level ?? 1),
+              text,
+            });
+          }
+        }
+        return true;
+      });
+      if (!headings.length) {
+        return chain.insertContent({
+          type: "callout",
+          attrs: { tone: "note" },
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "目次: 見出し (H1〜H3) を追加してから /toc を実行してください。" }],
+            },
+          ],
+        });
+      }
+      return chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "目次" }],
+        },
+        {
+          type: "bulletList",
+          content: headings.map((h) => ({
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  {
+                    type: "text",
+                    text: `${"  ".repeat(Math.max(0, h.level - 1))}${h.text}`,
+                  },
+                ],
+              },
+            ],
+          })),
+        },
+      ]);
+    },
+  },
+  {
+    name: "バグレポート雛形",
+    hint: "再現手順・期待動作・実際の動作を挿入",
+    key: "bug issue report template バグ 障害 レポート",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: `バグレポート (${formatLocalIsoDate()})` }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "事象: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "再現手順: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "期待する動作 / 実際の動作: " }] }] },
+          ],
+        },
+      ]),
+  },
+  {
+    name: "1on1 メモ雛形",
+    hint: "トピック・相談・次回アクションを挿入",
+    key: "1on1 meeting coaching template ワンオンワン 面談",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: `1on1 (${formatLocalIsoDate()})` }],
+        },
+        {
+          type: "taskList",
+          content: [
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "最近のハイライト / よかったこと" }] }] },
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "困っていること・相談" }] }] },
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "次回までのアクション" }] }] },
+          ],
+        },
+      ]),
+  },
 ];
 function matchingCommands(query: string) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -385,7 +483,7 @@ export function Editor({
     const range = { from: s.from, to: s.to };
     // Check the whole transform first: a command that cannot run must not
     // delete the user's query. Query removal and conversion share one tr.
-    if (!c.run(e.can().chain().deleteRange(range)).run()) {
+    if (!c.run(e.can().chain().deleteRange(range), e).run()) {
       onError("この位置ではそのブロックへ変換できません。");
       return;
     }
@@ -397,7 +495,7 @@ export function Editor({
         return true;
       })
       .deleteRange(range);
-    c.run(chain).run();
+    c.run(chain, e).run();
     // Keep later typing out of the conversion's Undo event as well.
     e.view.dispatch(closeHistory(e.state.tr));
     slashRef.current = null;

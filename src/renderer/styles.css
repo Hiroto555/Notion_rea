@@ -2808,3 +2808,14 @@ kbd {
 .sidebar-filter-clear { position: absolute; right: 5px; width: 18px; height: 18px; border-radius: 999px; font-size: 13px; line-height: 1; color: var(--text-soft); display: inline-flex; align-items: center; justify-content: center; }
 .sidebar-filter-clear:hover { background: var(--hover); }
 .page-tree-row.filter-match .page-tree-title { font-weight: 600; color: var(--accent-strong); }
+
+.page-find-wrap { display: flex; flex-direction: column; gap: 4px; }
+.page-replace-row { padding-top: 4px; border-top: 1px dashed var(--line); }
+
+.writing-goal-bar { margin: 0 0 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: 11px; color: var(--text-soft); }
+.writing-goal-bar.is-complete { border-color: #10b981; color: #059669; }
+.writing-goal-meta { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.writing-goal-meta button { font-size: 10px; color: var(--text-faint); }
+.writing-goal-track { height: 5px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.writing-goal-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease; }
+.writing-goal-bar.is-complete .writing-goal-fill { background: #10b981; }
