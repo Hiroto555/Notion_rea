@@ -136,6 +136,7 @@ import { setFindHighlight } from "../editor/find-highlight";
 import { describeDocumentLink, documentLinkClickAction, normalizeWebLink, parseDocumentLink } from "./document-links";
 import { pageFindLabel, revealPageFindIndex, stepPageFind } from "./page-find";
 import { PageFindBar } from "./PageFindBar";
+import { collectExpandableParentIds, filterSidebarTree } from "./sidebar-filter";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
 import { Database } from "../database/Database";
 import {
@@ -246,6 +247,7 @@ export function App({
       return next;
     });
   }, []);
+  const [sidebarFilter, setSidebarFilter] = useState("");
   const updateReadingPrefs = useCallback(
     (patch: Partial<ReadingPreferences>) => {
       setReadingPrefs((prev) => {
@@ -1930,12 +1932,43 @@ export function App({
       },
     };
   }
+  const sidebarTreeFilter = useMemo(
+    () => filterSidebarTree(live, sidebarFilter),
+    [live, sidebarFilter],
+  );
+  const expandAllSidebar = useCallback(() => {
+    const next = collectExpandableParentIds(live);
+    setExpanded(next);
+    saveSetting("expanded", JSON.stringify([...next]));
+  }, [live]);
+  const collapseAllSidebar = useCallback(() => {
+    setExpanded(new Set());
+    saveSetting("expanded", JSON.stringify([]));
+  }, []);
+  const copyPageAsMarkdown = useCallback(() => {
+    if (!page) return;
+    const e = currentEditor();
+    const md = exportMarkdown(
+      page.title,
+      e?.getMarkdown() ?? JSON.stringify(page.database, null, 2),
+    );
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(md).then(
+        () => setNotice("Markdown をクリップボードにコピーしました"),
+        () => setNotice("クリップボードへのコピーに失敗しました"),
+      );
+    }
+  }, [page]);
   function tree(parentId: string | null, depth = 0): React.ReactNode {
     return pageTree
       .children(parentId)
+      .filter((p) => !sidebarTreeFilter.active || sidebarTreeFilter.visibleIds.has(p.id))
       .map((p) => {
         const has = pageTree.children(p.id).length > 0;
         const movable = pageTree.canMove(p.id);
+        const isExpanded =
+          expanded.has(p.id) ||
+          (sidebarTreeFilter.active && sidebarTreeFilter.autoExpandIds.has(p.id));
         return (
           <div
             className="page-tree-node"
@@ -1944,7 +1977,11 @@ export function App({
             data-drop-position={pageDrop?.targetId === p.id ? pageDrop.position : undefined}
           >
             <div
-              className={"page-tree-row " + (p.id === activeId ? "active" : "")}
+              className={
+                "page-tree-row " +
+                (p.id === activeId ? "active " : "") +
+                (sidebarTreeFilter.matchedIds.has(p.id) ? "filter-match" : "")
+              }
               draggable={movable}
               {...pageDropEvents(p.id)}
               onDragStart={(e) => {
@@ -1962,7 +1999,7 @@ export function App({
               <button
                 className={"tree-toggle " + (!has ? "invisible" : "")}
                 aria-label={p.title + " を展開"}
-                aria-expanded={has ? expanded.has(p.id) : undefined}
+                aria-expanded={has ? isExpanded : undefined}
                 onClick={() => {
                   const next = new Set(expanded);
                   if (next.has(p.id)) next.delete(p.id);
@@ -1971,7 +2008,7 @@ export function App({
                   saveSetting("expanded", JSON.stringify([...next]));
                 }}
               >
-                {expanded.has(p.id) ? (
+                {isExpanded ? (
                   <ChevronDown size={13} />
                 ) : (
                   <ChevronRight size={13} />
@@ -1995,7 +2032,7 @@ export function App({
                 <Plus size={13} />
               </button>
             </div>
-            {expanded.has(p.id) && (
+            {isExpanded && (
               <div className="page-tree-children">{tree(p.id, depth + 1)}</div>
             )}
           </div>
@@ -2279,6 +2316,39 @@ export function App({
       keywords: ["cover", "banner", "gradient", "カバー", "バナー", "装飾"],
       disabled: !page,
     },
+    {
+      id: "duplicate-page",
+      label: "現在のページを複製",
+      description: "開いているページのコピーを作成します",
+      keywords: ["duplicate", "copy", "clone", "複製", "コピー"],
+      disabled: !page || recordIds.has(page.id) || !!page.documentError,
+    },
+    {
+      id: "copy-markdown",
+      label: "このページを Markdown としてコピー",
+      description: "現在のページ内容をクリップボードへコピーします",
+      keywords: ["copy", "markdown", "clipboard", "コピー", "マークダウン"],
+      disabled: !page || !!page.documentError,
+    },
+    {
+      id: "toggle-favorite",
+      label: page?.favorite ? "お気に入りから外す" : "お気に入りに追加",
+      description: "サイドバー上部にピン留めします",
+      keywords: ["favorite", "star", "pin", "お気に入り", "スター", "ピン"],
+      disabled: !page,
+    },
+    {
+      id: "expand-all-tree",
+      label: "サイドバーのツリーをすべて展開",
+      description: "すべての階層ページを展開表示します",
+      keywords: ["expand", "tree", "sidebar", "展開", "すべて開く"],
+    },
+    {
+      id: "collapse-all-tree",
+      label: "サイドバーのツリーをすべて折りたたむ",
+      description: "ネストした階層ページをまとめて閉じます",
+      keywords: ["collapse", "tree", "sidebar", "折りたたむ", "すべて閉じる"],
+    },
   ];
   const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
   const runPaletteCommand = (commandId: string) => {
@@ -2307,6 +2377,16 @@ export function App({
       togglePageLock(page.id);
     } else if (commandId === "toggle-cover" && page) {
       setPageCoverPreset(page.id, pageCovers[page.id] ? null : "aurora");
+    } else if (commandId === "duplicate-page") {
+      duplicate();
+    } else if (commandId === "copy-markdown") {
+      copyPageAsMarkdown();
+    } else if (commandId === "toggle-favorite" && page) {
+      update(page.id, { favorite: !page.favorite });
+    } else if (commandId === "expand-all-tree") {
+      expandAllSidebar();
+    } else if (commandId === "collapse-all-tree") {
+      collapseAllSidebar();
     }
   };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
@@ -2375,6 +2455,27 @@ export function App({
               <DatabaseIcon size={17} /><span>新しいデータベース</span>
             </button>
           </nav>
+          <div className="sidebar-filter-box">
+            <Search size={13} className="sidebar-filter-icon" />
+            <input
+              type="search"
+              className="sidebar-filter-input"
+              value={sidebarFilter}
+              onChange={(e) => setSidebarFilter(e.target.value)}
+              placeholder="ページを絞り込み…"
+              aria-label="サイドバーのページを絞り込み"
+            />
+            {sidebarFilter && (
+              <button
+                type="button"
+                className="sidebar-filter-clear"
+                onClick={() => setSidebarFilter("")}
+                aria-label="絞り込みをクリア"
+              >
+                ×
+              </button>
+            )}
+          </div>
           <div className="sidebar-scroll">
             {live.some((p) => p.favorite) && (
               <div className="sidebar-section">
@@ -2405,7 +2506,27 @@ export function App({
               <div className="section-label">
                 <span>プライベート</span>
                 <span className="section-meta">
-                  <span className="section-count">{live.length}</span>
+                  <span className="section-count">
+                    {sidebarTreeFilter.active
+                      ? `${sidebarTreeFilter.matchedIds.size}/${live.length}`
+                      : live.length}
+                  </span>
+                  <button
+                    type="button"
+                    title="すべて展開"
+                    aria-label="ツリーをすべて展開"
+                    onClick={expandAllSidebar}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    title="すべて折りたたむ"
+                    aria-label="ツリーをすべて折りたたむ"
+                    onClick={collapseAllSidebar}
+                  >
+                    −
+                  </button>
                   <button
                     aria-label="ページを追加"
                     onClick={() => safe(() => create())}
