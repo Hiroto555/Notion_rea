@@ -286,6 +286,7 @@ export function WorkspaceConflictDecisionControls({
                       {row
                         ? `${row.title} · ${row.deletedAt === null ? "通常" : "ゴミ箱"} · DB ${row.databasePageId}`
                         : "なし"}
+                      {row?.parentRecordId && ` · 親レコード ${row.parentRecordId}`}
                       {row && (
                         <span className="conflict-comparison-body">
                           {row.values}
