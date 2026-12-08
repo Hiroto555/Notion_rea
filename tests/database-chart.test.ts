@@ -38,6 +38,7 @@ import {
   type DatabaseCallbacks,
   type DatabaseProjection,
   type DatabaseSettings,
+  type RecordRow,
 } from "../src/shared/types";
 
 const { rows: _rows, ...defaults } = emptyDatabase();
@@ -64,7 +65,7 @@ function chartSettings(base: DatabaseSettings, chart = pie) {
 }
 
 it("counts unset categories separately from unchecked and sums only numeric values", () => {
-  const rows = [
+  const rows: Pick<RecordRow, "values">[] = [
     { values: { flag: false, amount: -2 } },
     { values: { flag: false, amount: 0 } },
     { values: { flag: true, amount: 3.25 } },
