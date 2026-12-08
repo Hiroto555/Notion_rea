@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { tableRecordTree, possibleRecordParents } from "../src/database/record-tree";
 import { displayOf, sortedTableRecords, visibleRecords } from "../src/database/database-ui";
+import { readPrivateCopySources } from "../src/main/shared-copy-source";
 import { commitDatabaseOperation } from "../src/persistence/database-operations";
 import { createFullBackup } from "../src/persistence/full-backup-create";
 import { restoreFullBackup } from "../src/persistence/full-backup-restore";
 import { verifyFullBackup } from "../src/persistence/full-backup-verify";
+import { exportPortableRecordRecovery } from "../src/persistence/portable-recovery";
 import { purgeTrash } from "../src/persistence/purge-trash";
 import { RecordLifecycle } from "../src/persistence/record-lifecycle";
 import { RecordRepository } from "../src/persistence/record-repository";
@@ -137,6 +139,18 @@ it("reads legacy checkpoints and rejects cyclic, foreign, or mislabeled hierarch
   expect(validateWorkspaceCheckpoint(after)).toBe(false);
   childRow[4] = foreign.pageId;
   expect(validateWorkspaceCheckpoint(after)).toBe(false);
+});
+
+it("refuses partial recovery and shared copying rather than flattening subitems", () => {
+  const {dir, store, owner, parent, child, records} = fixture();
+  records.reparent(child.pageId, owner.id, child.revision, parent.pageId);
+  expect(() => exportPortableRecordRecovery(store, dir, [{
+    page: store.get(child.pageId), baseValues: child.values, valuesPatch: {},
+  }])).toThrow(/サブアイテムを保持できません/);
+  expect(() => readPrivateCopySources(store, dir, [owner.id]))
+    .toThrow(expect.objectContaining({code: "COPY_SOURCE_RECORD_HIERARCHY"}));
+  expect(() => readPrivateCopySources(store, dir, [child.pageId]))
+    .toThrow(expect.objectContaining({code: "COPY_SOURCE_RECORD_HIERARCHY"}));
 });
 
 it("sorts siblings, reveals context without selecting it, and promotes children of a hidden parent", () => {

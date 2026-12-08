@@ -10,6 +10,7 @@ import { DatabaseSessionCoordinator } from "../src/renderer/database-session-coo
 import { resolveReliableSave } from "../src/renderer/reliable-save";
 import { resolveDatabaseOperation } from "../src/renderer/reliable-database-operation";
 import { readDatabaseSnapshot, commitDatabaseOperation } from "../src/persistence/database-operations";
+import { RecordRepository } from "../src/persistence/record-repository";
 import { prepareDatabaseCreation } from "../src/shared/database-operation";
 import { saveFixture } from "./fixtures/r4-save-fixture";
 
@@ -170,14 +171,18 @@ it("keeps missing receipts query-only across restart, including database creatio
   } finally {f.dispose();}
 });
 
-it("resumes DB settings after a committed owner ACK and preserves following record creation without duplicates", async () => {
+it("resumes DB settings after a committed owner ACK and preserves a queued subitem without duplicates", async () => {
   const f = journalFixture();
   try {
     const created = commitDatabaseOperation(f.store, prepareDatabaseCreation("Tasks"));
+    const owner = created.page!, records = new RecordRepository(f.store);
+    const parent = records.create(owner.id, "Parent", {}), previous = records.create(owner.id, "Existing child", {});
+    records.reparent(previous.pageId, owner.id, previous.revision, parent.pageId);
+    const initial = readDatabaseSnapshot(f.store, owner.id);
     const session = new DatabaseSessionCoordinator(async (request) => {const result = f.store.handle(request); if (request.type === "database:commit") throw new Error("killed"); return result;});
-    const handle = session.attach(created.page!, created.database!), view = created.database!.settings.views[0];
+    const handle = session.attach(initial.page, initial.database), view = initial.database.settings.views[0];
     session.editSettings(handle, {kind: "viewPatch", viewId: view.id, base: {name: view.name}, patch: {name: "Recovered view"}});
-    await session.flush(handle.pageId); session.createRecord(handle, "Queued row");
+    await session.flush(handle.pageId); session.createRecord(handle, "Queued row", {}, {pageId: parent.pageId, revision: parent.revision});
     f.file.write(0, {...emptyCrashRecoverySnapshot(), databases: session.exportRecovery()});
     const entry = f.file.read().snapshot!.databases[0];
     const result = await resolveDatabaseOperation(entry.operation!, async (request) => f.store.handle(request));
@@ -185,7 +190,10 @@ it("resumes DB settings after a committed owner ACK and preserves following reco
     restarted.restoreRecovery(entry, readDatabaseSnapshot(f.store, handle.pageId), result);
     expect(restarted.exportRecovery()[0].intents).toHaveLength(1);
     await restarted.flush(handle.pageId);
-    expect(readDatabaseSnapshot(f.store, handle.pageId).database.records).toHaveLength(1);
+    const saved = readDatabaseSnapshot(f.store, handle.pageId).database.records;
+    expect(saved).toHaveLength(3);
+    expect(saved.filter(record => record.parentRecordId === parent.pageId).map(record => record.title))
+      .toEqual(["Existing child", "Queued row"]);
     expect(f.store.get(handle.pageId).database!.views[0].name).toBe("Recovered view");
   } finally {f.dispose();}
 });

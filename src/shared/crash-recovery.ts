@@ -2,6 +2,7 @@ import { z } from "zod";
 import { canonicalOperation, type SaveOperation } from "./save-contract";
 import type { DatabaseOperation } from "./database-operation";
 import type { PageOperation } from "./page-operation";
+import { assertRecordHierarchy } from "./record-hierarchy";
 import { databaseOperationSchema, databaseSettingsSchema, isDocument, pageOperationSchema, saveOperationSchema,
   type DatabaseProjection, type FilterValue, type Page, type PagePatch, type RecordPagePatch, type RecordProjection } from "./types";
 import { applySettingsIntent, type SettingsIntent } from "../renderer/settings-intent";
@@ -43,8 +44,10 @@ export function hasCrashRecoveryInput(snapshot: CrashRecoverySnapshot): boolean 
 
 const id = z.string().min(1).max(500), sessionId = z.string().min(1).max(100);
 const count = z.number().int().nonnegative().safe(), seq = count.min(1);
-const recordSchema = z.object({pageId: id, databasePageId: id, revision: count, title: z.string(), icon: z.string(),
-  values: z.record(z.string(), z.union([z.string(), z.boolean(), z.number().finite()])), deletedAt: z.number().nullable()}).strict();
+const recordSchema = z.object({pageId: id, databasePageId: id, parentRecordId: id.nullable().optional(),
+  revision: count, title: z.string(), icon: z.string(),
+  values: z.record(z.string(), z.union([z.string(), z.boolean(), z.number().finite()])), deletedAt: z.number().nullable()})
+  .strict().refine((record) => record.parentRecordId !== record.pageId);
 const pageSchema = z.object({id, schemaVersion: count.optional(), parentId: id.nullable(), title: z.string(),
   icon: z.string(), cover: z.string(), position: z.number().finite(), doc: z.custom((value) => isDocument(value)),
   kind: z.enum(["page", "database"]), database: z.unknown(), favorite: z.boolean(), width: z.enum(["standard", "wide"]).optional(), createdAt: z.number().finite(),
@@ -125,6 +128,7 @@ export function validateDatabaseRecovery(input: unknown): DatabaseSessionRecover
   assertRecoveryJson(input); databaseSchema.parse(input); const entry = input as DatabaseSessionRecovery;
   if (entry.base.kind !== "database" || !entry.base.database || entry.base.database.rows.length || entry.base.deletedAt !== null || entry.base.documentError ||
     entry.projection.revision !== entry.base.revision || entry.projection.records.some((record) => record.databasePageId !== entry.base.id)) throw new Error("Recovery database base differs");
+  assertRecordHierarchy(entry.projection.records);
   const {rows: _rows, ...baseSettings} = entry.base.database;
   if (canonicalOperation(baseSettings) !== canonicalOperation(entry.projection.settings)) throw new Error("Recovery owner settings differ");
   ordered(entry.intents, entry.seq); let settings = entry.projection.settings;
