@@ -158,11 +158,14 @@ import {
 import { WorkspaceInsightsModal } from "./WorkspaceInsightsModal";
 import { buildDailyNoteDoc, dailyNoteTitle, findDailyNote } from "./daily-notes";
 import {
+  adjacentPageTab,
   closePageTab,
   loadOpenTabs,
   openPageTab,
   prunePageTabs,
+  reorderPageTabs,
   saveOpenTabs,
+  tabAtIndex,
 } from "./page-tabs";
 import { PageTabsBar } from "./PageTabsBar";
 import {
@@ -302,19 +305,30 @@ export function App({
       return next;
     });
   }, [pages]);
+  const openTabsRef = useRef(openTabs);
+  openTabsRef.current = openTabs;
+  const readingPrefsRef = useRef(readingPrefs);
+  readingPrefsRef.current = readingPrefs;
   const handleCloseTab = useCallback(
     (closingId: string) => {
       setOpenTabs((prev) => {
-        const res = closePageTab(prev, closingId, activeId);
+        const res = closePageTab(prev, closingId, activeRef.current);
         saveOpenTabs(res.tabs);
-        if (res.nextActiveId && res.nextActiveId !== activeId) {
+        if (res.nextActiveId && res.nextActiveId !== activeRef.current) {
           select(res.nextActiveId);
         }
         return res.tabs;
       });
     },
-    [activeId],
+    [],
   );
+  const handleReorderTab = useCallback((sourceId: string, targetId: string) => {
+    setOpenTabs((prev) => {
+      const next = reorderPageTabs(prev, sourceId, targetId);
+      saveOpenTabs(next);
+      return next;
+    });
+  }, []);
   const openDailyNote = useCallback(() => {
     const existing = findDailyNote(pages);
     if (existing) {
@@ -1394,10 +1408,31 @@ export function App({
         back(1);
       } else if (k === "f" && e.shiftKey) {
         e.preventDefault();
-        updateReadingPrefs({ focusMode: !readingPrefs.focusMode });
+        updateReadingPrefs({ focusMode: !readingPrefsRef.current.focusMode });
       } else if (k === "f") {
         e.preventDefault();
         setFindOpen((v) => !v);
+      } else if (k === "w" && !e.shiftKey && !e.altKey) {
+        if (openTabsRef.current.length > 1 && activeRef.current) {
+          e.preventDefault();
+          handleCloseTab(activeRef.current);
+        }
+      } else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        const nextTab = adjacentPageTab(
+          openTabsRef.current,
+          activeRef.current,
+          e.key === "ArrowLeft" ? -1 : 1,
+        );
+        if (nextTab) {
+          e.preventDefault();
+          select(nextTab);
+        }
+      } else if (!e.shiftKey && !e.altKey && k >= "1" && k <= "9") {
+        const targetTab = tabAtIndex(openTabsRef.current, Number(k));
+        if (targetTab) {
+          e.preventDefault();
+          select(targetTab);
+        }
       } else if (k === "s") {
         e.preventDefault();
         setNotice("変更は自動保存されます");
@@ -2747,6 +2782,7 @@ export function App({
           activeId={activeId}
           onSelect={(id) => select(id)}
           onClose={handleCloseTab}
+          onReorder={handleReorderTab}
           onNewPage={() => void safe(() => create())}
         />
         <header className="topbar">
@@ -3471,6 +3507,17 @@ export function App({
                       <div className="child-pages-heading">
                         <span>子ページ</span>
                         <small>{children.length}</small>
+                        {!recordIds.has(page.id) && !recordDatabaseIdsRef.current.has(page.id) && (
+                          <button
+                            type="button"
+                            className="child-pages-add"
+                            onClick={() => safe(() => create(page.id))}
+                            title="このページの下に子ページを追加"
+                          >
+                            <Plus size={12} />
+                            追加
+                          </button>
+                        )}
                       </div>
                       {children.map((child) => (
                         <button
@@ -3687,7 +3734,15 @@ export function App({
       {notice && (
         <div className="toast" role="status">
           <Check size={15} />
-          {notice}
+          <span>{notice}</span>
+          <button
+            type="button"
+            className="toast-dismiss"
+            aria-label="通知を閉じる"
+            onClick={() => setNotice("")}
+          >
+            <X size={13} />
+          </button>
         </div>
       )}
       {insightsOpen && (

@@ -958,3 +958,71 @@
 .r3-bulk-danger {
   color: #dc2626;
 }
+
+.r3-relation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.r3-relation-badge,
+.r3-rollup-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.r3-relation-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.r3-relation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.r3-relation-chip-open {
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.r3-relation-chip-open:hover {
+  text-decoration: underline;
+}
+
+.r3-relation-chip-remove {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.r3-relation-select {
+  height: 22px;
+  font-size: 11px;
+  border-radius: 5px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted);
+}
+
+.r3-rollup-cell {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  font-size: 12px;
+}
