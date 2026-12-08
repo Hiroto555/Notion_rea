@@ -525,7 +525,7 @@ export function DatabaseSettingsPanel({
                         }
                       >
                         <option value="">グループなし</option>
-                        {properties.map((property) => (
+                        {properties.filter((property) => property.type !== "attachment").map((property) => (
                           <option key={property.id} value={property.id}>
                             {property.name}
                           </option>

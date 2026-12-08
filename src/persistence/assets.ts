@@ -1,8 +1,8 @@
-import { readFileSync, statSync, lstatSync } from "node:fs";
-import { join, basename, extname } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { join, basename, dirname, extname } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MAX_BASE64, parseAssetURL } from "../shared/assets";
+import { ATTACHMENT_MAX_BYTES, ATTACHMENT_MAX_BASE64, isAttachmentReference, parseAssetURL } from "../shared/assets";
 import { writeNewFileDurably } from "./durable-file";
 import { privatePersistencePort, type PrivatePersistenceOptions } from "../platform/private-persistence";
 const mimes: Record<string, string> = {
@@ -25,8 +25,25 @@ export type Asset = {
 };
 export function attachFile(db: DatabaseSync, assets: string, file: string, beforeWrite?: (actualBytes: number) => void,
   options?: PrivatePersistenceOptions) {
-  if (statSync(file).size > ATTACHMENT_MAX_BYTES) throw new Error("添付の上限は20MBです");
-  return attachBuffer(db, assets, basename(file), "", readFileSync(file), beforeWrite, options);
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  let bytes: Buffer;
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) throw new Error("通常のファイルを選択してください。");
+    if (info.size > ATTACHMENT_MAX_BYTES) throw new Error("添付の上限は20MBです");
+    const buffer = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const count = readSync(fd, buffer, offset, buffer.length - offset, offset);
+      if (count === 0) break;
+      offset += count;
+    }
+    if (offset !== info.size) throw new Error("読み込み中に添付ファイルのサイズが変わりました。");
+    bytes = buffer.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+  return attachBuffer(db, assets, basename(file), "", bytes, beforeWrite, options);
 }
 
 export function decodeAttachment(data: string): Buffer {
@@ -81,20 +98,35 @@ export function attachBuffer(db: DatabaseSync, assets: string, name: string, med
   };
 }
 export function resolveAsset(db: DatabaseSync, assets: string, url: string, options?: PrivatePersistenceOptions) {
+  return resolveAssetFile(db, assets, url, false, options);
+}
+
+export function resolveRegisteredAsset(db: DatabaseSync, assets: string, value: unknown) {
+  if (!isAttachmentReference(value)) throw new Error("添付の参照が不正です。");
+  return resolveAssetFile(db, assets, value, true);
+}
+
+export function assertRecordAttachment(db: DatabaseSync, workspaceDatabase: string, value: unknown) {
+  resolveRegisteredAsset(db, join(dirname(workspaceDatabase), "assets"), value);
+}
+
+function resolveAssetFile(db: DatabaseSync, assets: string, url: string, requireRegistration: boolean, options?: PrivatePersistenceOptions) {
   const native = privatePersistencePort(options);
   const id = parseAssetURL(url);
   if (!id) throw new Error("添付URLが不正です");
   const row = db.prepare("SELECT metadata FROM assets WHERE id=?").get(id) as
     { metadata: string } | undefined;
+  if (requireRegistration && !row) throw new Error("登録済みの添付ファイルが見つかりません。");
   const metadata: Asset | undefined = row
     ? JSON.parse(row.metadata)
     : undefined;
   // Registry values are never accepted as arbitrary filesystem paths.
-  if (metadata && (metadata.storageName !== id || metadata.id !== id))
+  if ((requireRegistration && (typeof metadata?.name !== "string" || !metadata.name)) ||
+      (metadata && (metadata.storageName !== id || metadata.id !== id)))
     throw new Error("添付情報が不正です");
   const path = join(assets, id);
   if (native) native.inspectFileIdentity(path);
-  else if (lstatSync(path).isSymbolicLink() || !statSync(path).isFile())
+  else if (!lstatSync(path).isFile())
     throw new Error("添付ファイルを開けません");
   return {
     path,

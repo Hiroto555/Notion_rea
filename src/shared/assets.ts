@@ -1,6 +1,12 @@
 export const ATTACHMENT_MAX_BYTES = 20_000_000;
 export const ATTACHMENT_MAX_BASE64 = Math.ceil(ATTACHMENT_MAX_BYTES / 3) * 4;
 export type AttachedFile = {url: string; name: string; image: boolean};
+export type AttachmentInfo = {name: string};
+export type RecordAttachmentActions = {
+  pick: () => Promise<AttachedFile | null>;
+  info: (url: string) => Promise<AttachmentInfo>;
+  download: (url: string) => Promise<string | null>;
+};
 
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const safeName = new RegExp(
@@ -26,4 +32,10 @@ export function parseAssetURL(value: string): string | null {
   } catch {
     return null;
   }
+}
+
+export function isAttachmentReference(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const id = parseAssetURL(value);
+  return id !== null && value === `folio-asset://${id}`;
 }

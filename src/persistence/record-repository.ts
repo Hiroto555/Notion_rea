@@ -10,6 +10,7 @@ import {
   type DatabaseProjection,
 } from "../shared/types";
 import type { Store } from "./store";
+import { assertRecordAttachment } from "./assets";
 
 /** Record commands are available through IPC, but the experimental schema is
  * not enabled by startup. Migration/versioning, recovery and UI integration
@@ -74,6 +75,9 @@ export class RecordRepository {
       throw new Error("Invalid record membership");
     this.registerDatabase(databasePageId);
     const clean = this.validateValues(values, false);
+    for (const property of database.database.properties)
+      if (property.type === "attachment" && Object.hasOwn(clean, property.id))
+        assertRecordAttachment(this.store.db, this.store.path, clean[property.id]);
     this.store.db
       .prepare(
         "INSERT INTO record_memberships(page_id,database_page_id,position,values_json) VALUES(?,?,?,?)",
@@ -300,6 +304,10 @@ export class RecordRepository {
           .get(databasePageId)
       )
         throw new Error("データベースを保存できません。");
+      const attachmentIds = (properties: DatabaseSettings["properties"]) =>
+        JSON.stringify(properties.filter((property) => property.type === "attachment").map((property) => property.id).sort());
+      if (attachmentIds(database.database.properties) !== attachmentIds(settings.properties))
+        throw new Error("添付列はプロパティの編集から変更してください。");
       this.store.recordVersion(database);
       this.store.write({
         ...database,
@@ -370,7 +378,11 @@ export class RecordRepository {
       );
       for (const [key, value] of Object.entries(changes)) {
         if (value === null) values.delete(key);
-        else values.set(key, value);
+        else {
+          if (database.database.properties.some((property) => property.id === key && property.type === "attachment"))
+            assertRecordAttachment(this.store.db, this.store.path, value);
+          values.set(key, value);
+        }
       }
       const nextValues = Object.fromEntries(values);
       if (!fileFits(JSON.stringify(nextValues)))
@@ -427,6 +439,9 @@ export class RecordRepository {
         throw new Error("履歴の文書を読めません。原本を保持しています。");
       }
       const values = this.parseValues(row.values_json);
+      for (const property of database.database?.properties ?? [])
+        if (property.type === "attachment" && Object.hasOwn(values, property.id))
+          assertRecordAttachment(this.store.db, this.store.path, values[property.id]);
       const request = requestSchema.parse({
         type: "update",
         id: pageId,

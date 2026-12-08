@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { DatabaseCallbacks, Doc, Page, RecordPatch, RecordProjection } from '../shared/types';
 import type { WorkspaceReadPort } from '../shared/app-api';
+import type { RecordAttachmentActions } from '../shared/assets';
 import { DatabasePresentation } from '../database/DatabasePresentation';
 import { ControlledRecordTable, type RecordTableExtras, type RecordTableState } from '../database/ControlledRecordTable';
 import { DatabaseSettingsPanel } from '../database/DatabaseSettingsPanel';
@@ -12,10 +13,11 @@ import { validateRecordReadSnapshot } from './record-save-coordinator';
 import './r5-database.css';
 
 /** The App owns settings, creation operations, record sessions and raw inputs. */
-export function LiveRecordDatabase({ databasePageId, workspace, pages, snapshotRecords, registeredDatabaseIds, onOpenRelatedItem, lifecycle, databases, sessions, numberDrafts, onNumberDraft,
+export function LiveRecordDatabase({ databasePageId, workspace, attachments, pages, snapshotRecords, registeredDatabaseIds, onOpenRelatedItem, lifecycle, databases, sessions, numberDrafts, onNumberDraft,
   filterInputTexts, onFilterInputTextChange, creatingRecord, onCreateRecord, onOpenRecord, onOpenProperties, onError }: {
   databasePageId: string;
   workspace: WorkspaceReadPort;
+  attachments: RecordAttachmentActions;
   pages: ReadonlyMap<string, Page>;
   snapshotRecords: ReadonlyMap<string, RecordProjection>;
   registeredDatabaseIds: ReadonlySet<string>;
@@ -115,7 +117,7 @@ export function LiveRecordDatabase({ databasePageId, workspace, pages, snapshotR
     },
   };
   const table = (visible: readonly RecordProjection[], extras: RecordTableExtras) => <ControlledRecordTable extras={extras} databasePageId={databasePageId}
-    properties={projection.settings.properties} records={visible.map((record) =>
+    properties={projection.settings.properties} attachments={attachments} records={visible.map((record) =>
       currentRecords.get(record.pageId) ?? record)} states={states} inputTexts={numberDrafts}
     onEditingChange={(id) => setEditing((current) => id === current?.pageId ? current : records.find((record) => record.pageId === id))}
     onInputTextChange={onNumberDraft} onOpenRecord={onOpenRecord} onResolve={(id) => void sessions.resolve(id)}

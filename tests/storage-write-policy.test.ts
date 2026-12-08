@@ -36,6 +36,7 @@ const EXPECTED = {
   exportRecovery: "read",
   exportPendingJournal: "read",
   downloadAttachment: "read",
+  attachmentInfo: "read",
   openExternal: "read",
   "workspaceBackup:choose": "read",
   "workspaceBackup:restore": "read",
@@ -102,7 +103,7 @@ const ROWS = Object.entries(EXPECTED) as [RequestType, StorageAction][];
 
 describe("request storage policy", () => {
   it("classifies every Request type exactly once", () => {
-    expect(ROWS).toHaveLength(93);
+    expect(ROWS).toHaveLength(94);
     expect(new Set(ROWS.map(([type]) => type)).size).toBe(ROWS.length);
     expect(ROWS.filter(([, action]) => action === "write")).toHaveLength(29);
     expect(ROWS.filter(([, action]) => action === "checkpoint")).toHaveLength(9);

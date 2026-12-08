@@ -26,6 +26,7 @@ export function assertReadOnlyRequest(request: Request): void {
     case "exportRecovery":
     case "exportPendingJournal":
     case "downloadAttachment":
+    case "attachmentInfo":
     case "storage:pressure":
     case "storage:overview":
     case "storage:rawSalvage":

@@ -80,6 +80,7 @@ const TYPE_LABELS: Readonly<Record<Property["type"], string>> = {
   select: "選択",
   date: "日付",
   checkbox: "チェックボックス",
+  attachment: "ローカル添付（共有不可）",
 };
 
 const ERROR_MESSAGES: Readonly<Record<string, string | undefined>> = {

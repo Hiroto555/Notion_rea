@@ -37,6 +37,7 @@ const PROPERTY_TYPES: readonly Property["type"][] = [
   "select",
   "date",
   "checkbox",
+  "attachment",
 ];
 export const FILTER_OPERATORS: readonly FilterOperator[] = [
   "contains",
@@ -675,7 +676,7 @@ export function groupRows(
   rows: RecordRow[],
   options: GroupOptions = {},
 ): RowGroup[] {
-  if (!view.groupBy)
+  if (!view.groupBy || propertyType(data, view.groupBy.propertyId) === "attachment")
     return [
       { key: "", label: "", propertyId: "", value: undefined, rows },
     ];
@@ -902,6 +903,7 @@ export function deleteView(input: DatabaseData, viewId: string): DatabaseData {
 export function filterOperatorsFor(
   type: Property["type"],
 ): readonly FilterOperator[] {
+  if (type === "attachment") return ["is_empty", "is_not_empty"];
   if (type === "checkbox") return ["is_checked", "is_not_checked"];
   if (type === "number")
     return [
@@ -949,6 +951,7 @@ export function operatorNeedsValue(operator: FilterOperator): boolean {
 export function defaultFilterOperator(
   type: Property["type"],
 ): FilterOperator {
+  if (type === "attachment") return "is_not_empty";
   return type === "checkbox"
     ? "is_checked"
     : type === "number" || type === "date"

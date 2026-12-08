@@ -1035,6 +1035,20 @@
   min-width: 0;
 }
 
+.r3-attachment-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.r3-attachment-field button {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .r3-smart-link {
   font-size: 10px;
   color: var(--accent-strong);

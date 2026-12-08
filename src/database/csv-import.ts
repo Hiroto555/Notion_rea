@@ -125,7 +125,7 @@ export function mapCsvToRecords(
     const match = properties.find(
       (p) => p.name === header || p.name.toLowerCase() === header.toLowerCase(),
     );
-    if (match) propByColumn.set(col, match);
+    if (match && match.type !== "attachment") propByColumn.set(col, match);
   }
 
   const records: ParsedCsvRecord[] = [];

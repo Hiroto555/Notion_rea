@@ -17,7 +17,7 @@ export type PropertySchemaPanelProps = {
   onApply: () => void;
   onResolve: () => void;
 };
-const labels: Record<Property["type"], string> = {text: "テキスト", number: "数値", checkbox: "チェックボックス", date: "日付", select: "セレクト"};
+const labels: Record<Property["type"], string> = {text: "テキスト", number: "数値", checkbox: "チェックボックス", date: "日付", select: "セレクト", attachment: "ファイル添付"};
 const statuses: Record<PropertySchemaStatus, string> = {idle: "", previewing: "変更内容を確認中…", ready: "変更内容を確認してください。",
   saving: "列の変更を保存中…", unknown: "保存結果を確認できません。同じ操作の結果を照会してください。",
   rejected: "列は変更されていません。内容を見直してください。", applied: "列の変更を保存しました。"};

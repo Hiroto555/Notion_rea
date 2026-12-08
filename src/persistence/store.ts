@@ -1,4 +1,5 @@
 import { purgeTrash } from "./purge-trash";
+import { assertRecordAttachment } from "./assets";
 import { WorkspaceLimitSettings } from "./workspace-limit-settings";
 import { searchPages } from "./search-query";
 import { DatabaseSync } from "node:sqlite";
@@ -907,7 +908,10 @@ export class Store {
               (property.type === "select" && value !== "" && !property.options?.includes(String(value)))
             )) throw new Error("プロパティの種類または選択肢が変わりました。入力を保持しています。");
             if (value === null) delete values[key];
-            else values[key] = value;
+            else {
+              if (property.type === "attachment") assertRecordAttachment(this.db, this.path, value);
+              values[key] = value;
+            }
           }
           if (!fileFits(JSON.stringify(values))) throw new Error("Record values exceed the file limit");
           page = this.updateRecordInTransaction({

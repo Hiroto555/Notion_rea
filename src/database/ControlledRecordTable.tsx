@@ -6,6 +6,7 @@ import type {
   RecordProjection,
 } from "../shared/types";
 import { PropertyField } from "./PropertyField";
+import type { RecordAttachmentActions } from "../shared/assets";
 import "./controlled-record-table.css";
 
 export type RecordTableState = {
@@ -37,6 +38,7 @@ export type ControlledRecordTableProps = {
   /** Parent overlays its retained drafts; this component never owns a copy. */
   records: readonly RecordProjection[];
   properties: readonly Property[];
+  attachments?: RecordAttachmentActions;
   states?: Readonly<Record<string, RecordTableState>>;
   inputTexts?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   onInputTextChange?: (
@@ -70,12 +72,14 @@ const editableTypes: readonly Property["type"][] = [
   "checkbox",
   "select",
   "date",
+  "attachment",
 ];
 
 /** Controlled live-editing surface. Save/session identity, sequence, queue,
  * failures and navigation stay in App's coordinator. No revision is inferred
  * or returned from these controls. Local settings writers are not mounted. */
 export function ControlledRecordTable({
+  attachments,
   databasePageId,
   records,
   properties,
@@ -157,6 +161,7 @@ export function ControlledRecordTable({
                   {properties.map((property) => (
                     <td key={property.id} data-property-id={property.id}>
                       <PropertyField
+                        attachments={attachments}
                         property={property}
                         value={record.values[property.id]}
                         ariaLabel={`${property.name} ${record.title || "無題"}`}

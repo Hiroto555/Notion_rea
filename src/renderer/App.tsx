@@ -21,7 +21,7 @@ import {
 import { pushRecentPageId, resolveRecentPages } from "./recent-pages";
 import { computeDocumentStats, formatReadingTime, localStorageLabel } from "./document-stats";
 import { attachmentPayload } from "../editor/external-attachments";
-import type { AttachedFile } from "../shared/assets";
+import type { AttachedFile, AttachmentInfo, RecordAttachmentActions } from "../shared/assets";
 import { SaveScheduler } from "./save-scheduler";
 import {createPortal} from "react-dom";
 const SharedWorkbench = lazy(() =>
@@ -237,6 +237,11 @@ export function App({
   experimentalSharedUi?: boolean;
 }) {
   const api = desktopCompatibility.request;
+  const recordAttachments = useMemo<RecordAttachmentActions>(() => ({
+    pick: () => api<AttachedFile | null>({type: "attach"}),
+    info: (url) => api<AttachmentInfo>({type: "attachmentInfo", url}),
+    download: (url) => api<string | null>({type: "downloadAttachment", url}),
+  }), [api]);
   const [sharedOpen,setSharedOpen]=useState(false);
   const sharedOpenRef=useRef(false);sharedOpenRef.current=sharedOpen;
   const [pages, setPages] = useState<Page[]>([]),
@@ -3558,6 +3563,7 @@ export function App({
                     />
                   ) : recordDatabaseIdsRef.current.has(page.id) ? (
                     <LiveRecordDatabase
+                      attachments={recordAttachments}
                       key={page.id + ":" + databaseEpoch}
                       pages={pagesById}
                       snapshotRecords={snapshotRecords.current}
@@ -3648,7 +3654,8 @@ export function App({
               record={openedRecord.record}
               draft={{ title: openedRecord.record.title, values: openedRecord.record.values }}
               properties={pageRef.current.find((p) => p.id === recordView.owner)?.database?.properties ?? []}
-              editablePropertyTypes={["text", "number", "checkbox", "select", "date"]}
+              editablePropertyTypes={["text", "number", "checkbox", "select", "date", "attachment"]}
+              attachments={recordAttachments}
               propertyInputTexts={numberDrafts.current[recordView.id]}
               onPropertyInputTextChange={(propertyId, text) => setNumberDraft(recordView.id, propertyId, text)}
               mode={recordView.mode}

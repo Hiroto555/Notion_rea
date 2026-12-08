@@ -37,6 +37,7 @@ const REQUEST_STORAGE_ACTIONS = {
   exportRecovery: "read",
   exportPendingJournal: "read",
   downloadAttachment: "read",
+  attachmentInfo: "read",
   openExternal: "read",
   "workspaceBackup:choose": "read",
   "workspaceBackup:restore": "read",

@@ -1,4 +1,4 @@
-import { ATTACHMENT_MAX_BASE64 } from "./assets";
+import { ATTACHMENT_MAX_BASE64, isAttachmentReference, parseAssetURL } from "./assets";
 import { archiveTargetSchema, archiveCursorSchema } from "./conflict-recovery";
 import type { PageWidth } from "./page-layout";
 import { z } from "zod";
@@ -7,7 +7,6 @@ import { crashRecoverySnapshotSchema } from "./crash-recovery";
 import { migrationPreviewRequestSchema, migrationCommitRequestSchema, migrationResolveRequestSchema } from "./legacy-migration-operation";
 import { propertyPreviewRequestSchema, propertyCommitRequestSchema, propertyResolveRequestSchema } from "./property-operation";
 import { validDocument } from "./validation";
-import { parseAssetURL } from "./assets";
 import { fileFits } from "./limits";
 import { normalizeDatabaseData } from "../database/model";
 import { isLosslessDatabaseData } from "../database/strict-database";
@@ -25,7 +24,7 @@ export const isDocument = (value: unknown): value is Doc =>
 export type Property = {
   id: string;
   name: string;
-  type: "text" | "number" | "select" | "date" | "checkbox";
+  type: "text" | "number" | "select" | "date" | "checkbox" | "attachment";
   options?: string[];
 };
 export type RecordRow = {
@@ -606,6 +605,10 @@ export const requestSchema = z.discriminatedUnion("type", [
     dataBase64: z.string().max(ATTACHMENT_MAX_BASE64)}).strict(),
   z.object({type: z.literal("exportWorkspaceMarkdown")}).strict(),
   z.object({ type: z.literal("attach") }),
+  z.object({
+    type: z.literal("attachmentInfo"),
+    url: z.string().refine(isAttachmentReference, "Invalid asset URL"),
+  }).strict(),
   z.object({
     type: z.literal("downloadAttachment"),
     url: z
