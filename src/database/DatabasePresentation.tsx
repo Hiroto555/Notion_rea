@@ -2176,6 +2176,7 @@ function EditableDatabasePresentation({
         >
           ＋ 並べ替え
         </button>
+        {view.type !== "chart" && <>
         <select
           aria-label="グループ化"
           value={view.groupBy?.propertyId ?? ""}
@@ -2212,6 +2213,7 @@ function EditableDatabasePresentation({
           <option value="asc">昇順</option>
           <option value="desc">降順</option>
         </select>
+        </>}
         <span className="r3-toolbar-spacer" />
         {tableTools}
         <button type="button" onClick={() => setPropertyForm((open) => !open)}>

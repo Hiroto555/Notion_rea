@@ -14,6 +14,7 @@ import {
   duplicateViewIntent,
   viewPatchIntent,
 } from "../src/database/settings-panel-intents";
+import { summarizeView } from "../src/database/settings-menu/summaries";
 import {
   commitDatabaseOperation,
   readDatabaseSnapshot,
@@ -177,6 +178,7 @@ it("renders the same filtered records in editable and read-only charts without e
     configured,
     viewPatchIntent(view, {
       filterText: "match",
+      groupBy: { propertyId: "tag", direction: "desc" },
       filter: {
         ...view.filter,
         conditions: [
@@ -243,7 +245,14 @@ it("renders the same filtered records in editable and read-only charts without e
     expect(html).toContain("円グラフを表示できません");
     expect(html).not.toContain("conic-gradient(");
     expect(html.includes("チャート設定")).toBe(!readOnly);
+    expect(html).not.toContain('aria-label="グループ化"');
   }
+  const filteredView = filtered.views.at(-1)!;
+  expect(summarizeView(filteredView, filtered.properties).group).toBeNull();
+  expect(
+    summarizeView({ ...filteredView, type: "table" }, filtered.properties)
+      .group?.text,
+  ).toBe("分類 降順");
   const panel = renderToStaticMarkup(
     createElement(DatabaseSettingsPanel, {
       settings: {

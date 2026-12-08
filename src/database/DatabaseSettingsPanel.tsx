@@ -513,7 +513,7 @@ export function DatabaseSettingsPanel({
                       ＋ 並べ替えを追加
                     </button>
                   </section>
-                  <section aria-label="ビューのグループ">
+                  {view.type !== "chart" && <section aria-label="ビューのグループ">
                     <h4>グループ</h4>
                     <div className="r5-group-row">
                       <select
@@ -558,7 +558,7 @@ export function DatabaseSettingsPanel({
                         </select>
                       )}
                     </div>
-                  </section>
+                  </section>}
                 </>
               )}
             </SettingsMenu>
