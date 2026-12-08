@@ -545,7 +545,11 @@ export function Database({
                   ＋ 並べ替えを追加
                 </button>
               </section>
-              {view.type !== "chart" && <section aria-label="ビューのグループ">
+              {view.type === "chart" ? view.groupBy && (
+                <button type="button" onClick={() => changeView({ groupBy: null })}>
+                  以前のグループ設定を解除
+                </button>
+              ) : <section aria-label="ビューのグループ">
                 <h4>グループ</h4>
                 <div className="r5-group-row">
                   <select

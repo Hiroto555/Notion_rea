@@ -314,6 +314,7 @@ export function DatabaseSettingsPanel({
             settings={view.chart}
             properties={settings.properties}
             onChange={(chart) => patch({ chart })}
+            onClearGrouping={view.groupBy ? () => patch({ groupBy: null }) : undefined}
           />}
 
           <div className="r7-condition-row">

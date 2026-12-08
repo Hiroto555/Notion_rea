@@ -2356,6 +2356,7 @@ function EditableDatabasePresentation({
         settings={view.chart}
         properties={display.settings.properties}
         onChange={(chart) => applyViewPatch({ chart })}
+        onClearGrouping={view.groupBy ? () => applyViewPatch({ groupBy: null }) : undefined}
       />}
 
       </>}

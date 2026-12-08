@@ -246,6 +246,7 @@ it("renders the same filtered records in editable and read-only charts without e
     expect(html).not.toContain("conic-gradient(");
     expect(html.includes("チャート設定")).toBe(!readOnly);
     expect(html).not.toContain('aria-label="グループ化"');
+    expect(html.includes("以前のグループ設定を解除")).toBe(!readOnly);
   }
   const filteredView = filtered.views.at(-1)!;
   expect(summarizeView(filteredView, filtered.properties).group).toBeNull();
@@ -263,6 +264,7 @@ it("renders the same filtered records in editable and read-only charts without e
     }),
   );
   expect(panel).toContain("利用できない列（選択し直してください）");
+  expect(panel).toContain("以前のグループ設定を解除");
   const withBar = applySettingsIntent(
     filtered,
     viewPatchIntent(filtered.views.at(-1)!, { chart: { ...pie, type: "bar" } }),

@@ -50,8 +50,10 @@ export function DatabaseChartControls({
   settings,
   properties,
   onChange,
+  onClearGrouping,
 }: ChartProps & {
   onChange: (settings: DatabaseChartSettings) => void;
+  onClearGrouping?: () => void;
 }) {
   const chart = settings ?? DEFAULT_CHART;
   const aggregation = chart.aggregation;
@@ -106,6 +108,11 @@ export function DatabaseChartControls({
             onChange({ ...chart, aggregation: { kind: "sum", propertyId: id } })
           }
         />
+      )}
+      {onClearGrouping && (
+        <button type="button" onClick={onClearGrouping}>
+          以前のグループ設定を解除
+        </button>
       )}
     </fieldset>
   );
