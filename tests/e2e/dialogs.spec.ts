@@ -4,7 +4,6 @@ import { editorDoc } from "./drag-observer";
 import { clickPageLink, documentEditor } from "./ui-chrome-controls";
 
 const mod = process.platform === "darwin" ? "Meta" : "Control";
-const lineStart = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
 async function openRecord(s: Session) {
   await s.window
     .locator(".page-tree-label")
@@ -113,9 +112,14 @@ async function linkDocument(s: Session) {
   return id;
 }
 async function selectWord(s: Session) {
-  await s.window.locator(".folio-editor").click();
-  await s.window.keyboard.press(lineStart);
-  for (let i = 0; i < 3; i++) await s.window.keyboard.press("Shift+ArrowRight");
+  const editor = s.window.locator(".folio-editor");
+  await expect(editor).toHaveText("不動産 software");
+  // Set the marked range as the dialog precondition before exercising real keyboard input.
+  await editor.evaluate((node) => {
+    const instance = (node as HTMLElement & {editor: import("@tiptap/core").Editor}).editor;
+    instance.commands.setTextSelection({from: 1, to: 4});
+    instance.view.focus();
+  });
   expect(await s.window.evaluate(() => getSelection()?.toString())).toBe(
     "不動産",
   );
@@ -334,7 +338,10 @@ test("R3 stale link document is rejected and switching page leaves both pages un
   await expect(s.window.getByRole("alert")).toContainText("本文が変わりました");
   expect(await editorDoc(s)).toEqual(changed);
   await expect(s.window.getByRole("dialog")).toHaveCount(0);
-  await s.window.getByRole("button", { name: "閉じる", exact: true }).click();
+  // Saving the edited document can clear the transient error before dismissal.
+  await expect(s.window.locator(".save-state")).not.toHaveText("保存中…");
+  const dismiss = s.window.getByRole("alert").getByRole("button", { name: "閉じる", exact: true });
+  if (await dismiss.isVisible()) await dismiss.click();
   await saved(s);
   await clickPageLink(documentEditor(s.window));
   const state = await s.window.evaluate(() =>

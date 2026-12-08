@@ -278,9 +278,7 @@ test("registered database displays records without enabling legacy row writes", 
     await expect(
       window.locator(".r3-record-page .folio-editor"),
     ).toHaveAttribute("contenteditable", "true");
-    await expect(
-      window.getByRole("button", { name: "お気に入り" }),
-    ).toBeDisabled();
+    // Owner actions are inert while the record owns the editing surface.
     await expect(window.locator(".topbar-actions")).toHaveAttribute(
       "inert",
       "",
@@ -289,12 +287,12 @@ test("registered database displays records without enabling legacy row writes", 
     for (const name of [
       "レコードを複製",
       "レコードをゴミ箱へ",
-      "レコードを復元",
       "変更履歴",
     ])
       await expect(
         surface.getByRole("button", { name, exact: true }),
-      ).toHaveCount(0);
+      ).toBeEnabled();
+    await expect(surface.getByRole("button", {name: "レコードを復元", exact: true})).toHaveCount(0);
     await surface.getByRole("button", { name: "レコードを閉じる" }).click();
     await expect(window.locator(".topbar-actions")).not.toHaveAttribute(
       "inert",
@@ -302,10 +300,19 @@ test("registered database displays records without enabling legacy row writes", 
     await window.getByRole("button", { name: "ページメニュー" }).click();
     await expect(
       window.getByRole("button", { name: "ゴミ箱に移動" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await expect(
-      window.getByRole("button", { name: "複製", exact: true }),
-    ).toBeDisabled();
+      window.locator(".menu-anchor .dropdown").getByRole("button", { name: "複製", exact: true }),
+    ).toBeEnabled();
+    await window.locator(".menu-anchor .dropdown").getByRole("button", {name: "複製", exact: true}).click();
+    await expect(window.getByLabel("ページタイトル", {exact: true})).not.toHaveValue(owner.title);
+    const copy = await window.evaluate(async (originalId) => {
+      const snapshot = await globalThis.window.folio.request<any>({type: "load"});
+      const id = snapshot.recordDatabaseIds.find((candidate: string) => candidate !== originalId);
+      return globalThis.window.folio.request<any>({type: "database:read", databasePageId: id});
+    }, owner.id);
+    expect(copy.database.records).toHaveLength(1);
+    expect(copy.database.records[0].pageId).not.toBe(record.pageId);
     const unchanged = await window.evaluate(
       (pageId) =>
         globalThis.window.folio.request<any>({ type: "record:read", pageId }),
@@ -319,7 +326,7 @@ test("registered database displays records without enabling legacy row writes", 
   }
 });
 
-test("new v4 database is identified before enabling record cells and blocks unsupported owner actions", async () => {
+test("new v4 database keeps its identity and supports registered owner actions", async () => {
   const root = fixtureRoot("record-core-new-db-");
   const store = new Store(join(root, "workspace.sqlite"));
   store.create(null, "page", "Synthetic home");
@@ -340,6 +347,7 @@ test("new v4 database is identified before enabling record cells and blocks unsu
     await window.waitForSelector(".page-title");
     await window.keyboard.press(`${mod}+p`);
     await window.getByTitle("新しいデータベース", { exact: true }).click();
+    await window.getByRole("button", {name: "作成", exact: true}).click();
     const title = window.getByLabel("ページタイトル", { exact: true });
     await expect(title).toHaveValue("新しいデータベース");
     await expect(
@@ -367,19 +375,22 @@ test("new v4 database is identified before enabling record cells and blocks unsu
     expect(updated.title).toBe("Synthetic renamed registered DB");
     expect(updated.revision).toBe(page.revision + 1);
     expect(renamed.recordDatabaseIds).toContain(page.id);
+    const favorite = window.getByRole("button", {name: "お気に入り", exact: true});
+    await favorite.click();
+    await expect(favorite).toHaveAttribute("aria-pressed", "true");
     await expect(
       window.getByRole("button", { name: "お気に入り" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await window.getByRole("button", { name: "ページメニュー" }).click();
     await expect(
-      window.getByRole("button", { name: "複製", exact: true }),
-    ).toBeDisabled();
+      window.locator(".menu-anchor .dropdown").getByRole("button", { name: "複製", exact: true }),
+    ).toBeEnabled();
     await expect(
       window.getByRole("button", { name: "変更履歴", exact: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     await expect(
       window.getByRole("button", { name: "ゴミ箱に移動" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
   } finally {
     await killFixture(app);
     rmSync(root, { recursive: true, force: true });

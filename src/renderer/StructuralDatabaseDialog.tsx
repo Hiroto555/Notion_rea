@@ -12,9 +12,10 @@ import { structuralBridge } from "./purpose-bridge";
 import { validateOwnerPage } from "./settings-save-coordinator";
 import "./r6-structural.css";
 
-export function StructuralDatabaseDialog({family, owner, workspace, structure, onClose, retain, onApplied}: {
+export function StructuralDatabaseDialog({family, owner, workspace, structure, checkpointHeld, onClose, retain, onApplied}: {
   family: "property" | "migration"; owner: Page;
   workspace: WorkspaceReadPort; structure: StructurePort;
+  checkpointHeld: boolean;
   onClose: () => void;
   retain: (operation: StructuralOperation | null) => Promise<void>;
   onApplied: () => Promise<void>;
@@ -119,7 +120,9 @@ export function StructuralDatabaseDialog({family, owner, workspace, structure, o
     {retentionBlocked ? <>
       <p>操作を送信する前の復旧用保存に失敗しました。入力と同じ操作IDを保持しています。</p>
       {error && <p role="alert">{error}</p>}
-      <button type="button" disabled={state === "saving"} onClick={() => void send(false)}>復旧用保存を再試行</button>
+      {checkpointHeld
+        ? <p role="status">データベースの変更は未送信です。復旧用保存の結果を確認できないため、再送を停止しました。</p>
+        : <button type="button" disabled={state === "saving"} onClick={() => void send(false)}>復旧用保存を再試行</button>}
     </> : <>
       <p role="status">変更は適用済みです。画面の更新が完了するまで編集を停止しています。</p>
       {error && <p role="alert">{error}</p>}

@@ -5,10 +5,10 @@ import { writeFileSync } from "node:fs";
 export async function observeDrag(s: Pick<Session, "app" | "window">) {
   await s.app.evaluate(({ ipcMain }) => {
     const m = ipcMain as any,
-      handler = m._invokeHandlers.get("folio:request");
+      handler = m._invokeHandlers.get("folio:request:diagnostic-v1");
     (globalThis as any).dragACK = [];
-    m.removeHandler("folio:request");
-    m.handle("folio:request", async (e: any, r: any) => {
+    m.removeHandler("folio:request:diagnostic-v1");
+    m.handle("folio:request:diagnostic-v1", async (e: any, r: any) => {
       if (["move", "load", "update", "save:commit"].includes(r.type))
         (globalThis as any).dragACK.push({
           type: r.type,
@@ -17,7 +17,8 @@ export async function observeDrag(s: Pick<Session, "app" | "window">) {
           stage: "start",
           time: Date.now(),
         });
-      const result = await handler(e, r);
+      const reply = await handler(e, r);
+      const result = reply.valueSlot?.value;
       if (["move", "load", "update", "save:commit"].includes(r.type))
         (globalThis as any).dragACK.push({
           type: r.type,
@@ -27,8 +28,8 @@ export async function observeDrag(s: Pick<Session, "app" | "window">) {
           time: Date.now(),
         });
       if (
-        r.type === "update" ||
-        (r.type === "save:commit" && result.status === "applied")
+        (r.type === "update" && result) ||
+        (r.type === "save:commit" && result?.status === "applied")
       )
         (globalThis as any).dragACK.push({
           id: r.id ?? r.operation?.pageId,
@@ -37,7 +38,7 @@ export async function observeDrag(s: Pick<Session, "app" | "window">) {
           database: (result.page ?? result).database,
           time: Date.now(),
         });
-      return result;
+      return reply;
     });
   });
   await s.window.evaluate(() => {

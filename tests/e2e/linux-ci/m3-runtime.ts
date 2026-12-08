@@ -33,7 +33,7 @@ export class M3GuiFixture {
       writeFileSync(entry, `require("electron").app.commandLine.appendSwitch("password-store", ${JSON.stringify(passwordStore ?? "gnome-libsecret")});\nrequire(${JSON.stringify(resolve("dist/main.cjs"))});\n`, {mode: 0o600});
       args = [...args.slice(0, -1), entry];
     }
-    this.app = ownFixture(await electron.launch({args, env: {...options.env, FOLIO_CREDENTIAL_DIR: this.vaultDirectory, ...extra}}));
+    this.app = ownFixture(await electron.launch({args, env: {...options.env, FOLIO_CREDENTIAL_DIR: this.vaultDirectory, FOLIO_EXPERIMENTAL_SHARED_UI: "1", ...extra}}));
     this.sequence++;
     await this.app.context().tracing.start({screenshots: true, snapshots: true, sources: true});
     this.window = await this.app.firstWindow();

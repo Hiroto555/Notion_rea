@@ -20,9 +20,9 @@ test("delayed page creation cannot redirect immediate input into the previous pa
   });
   await s.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       const result = await original(event, request);
       if (request.type === "page:commit" && request.operation.command.kind === "createPage") {
         (globalThis as any).heldCreate = true;
@@ -73,9 +73,9 @@ test("a delayed create does not override a later explicit navigation", async ({
   const w = s.window;
   await s.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       const result = await original(event, request);
       if (request.type === "page:commit" && request.operation.command.kind === "createPage") {
         (globalThis as any).heldCreate = true;
@@ -117,9 +117,9 @@ test("a failed create restores the same Editor and its saved content", async ({
   });
   await s.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       if (request.type === "page:commit" && request.operation.command.kind === "createPage") {
         (globalThis as any).heldCreate = true;
         await new Promise<void>((resolve) => {
@@ -138,7 +138,7 @@ test("a failed create restores the same Editor and its saved content", async ({
     await expect(w.locator(".folio-editor")).toBeHidden();
     await s.app.evaluate(() => (globalThis as any).releaseCreate());
     await expect(w.getByRole("alert")).toContainText(
-      "synthetic create failure",
+      "作成結果は不明です。入力を保持しています。",
     );
     await expect(w.locator(".folio-editor")).toContainText(
       "existing content before failure",
@@ -161,10 +161,10 @@ test("a second create is refused while the first is pending", async ({
   const w = s.window;
   await s.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     (globalThis as any).createCount = 0;
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       if (request.type === "page:commit" && request.operation.command.kind === "createPage") {
         (globalThis as any).createCount++;
         const result = await original(event, request);

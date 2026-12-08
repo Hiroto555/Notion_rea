@@ -24,26 +24,27 @@ async function preview(window: Page) {
  * retries and property writes use the real main handler and SQLite store. */
 async function failFirstRecoveryWrite(app: ElectronApplication) {
   await app.evaluate(({ipcMain}) => {
-    const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request");
+    const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     const gate: any = ((globalThis as any).r6StructuralRetryGate = {
       writes: [], commits: [], commitResults: [], resolves: [], events: [], failed: false,
     });
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       if (request.type === "recovery:write") {
         gate.writes.push(structuredClone(request));
         if (!gate.failed) {
           gate.failed = true; gate.events.push("recovery:failed-before-handler");
           throw new Error("R6 synthetic recovery write failed before storage");
         }
-        const result = await original(event, request);
+        const reply = await original(event, request);
         gate.events.push("recovery:stored");
-        return result;
+        return reply;
       }
       if (request.type === "property:resolve") gate.resolves.push(structuredClone(request.operation));
       if (request.type === "property:commit") {
         gate.events.push("property:commit"); gate.commits.push(structuredClone(request.operation));
-        const result = await original(event, request); gate.commitResults.push(result); return result;
+        const reply = await original(event, request);
+        const result = reply.valueSlot?.value; gate.commitResults.push(result); return reply;
       }
       return original(event, request);
     });
@@ -53,7 +54,7 @@ async function retryGate(app: ElectronApplication) {
   return app.evaluate(() => (globalThis as any).r6StructuralRetryGate);
 }
 
-test("failed durable retention stays unsent, modal retry repeats the exact checkpoint then commits once", async () => {
+test("failed durable retention holds the exact column change and sends no second checkpoint or commit", async () => {
   const data = r5Data(); let app: ElectronApplication | undefined;
   try {
     const running = await launchR5(data); app = running.app; const window = running.window;
@@ -70,7 +71,8 @@ test("failed durable retention stays unsent, modal retry repeats the exact check
     await dialog(window).getByRole("button", {name: "この変更を適用", exact: true}).click();
     await expect(dialog(window)).toContainText("操作を送信する前の復旧用保存に失敗しました");
     const retry = dialog(window).getByRole("button", {name: "復旧用保存を再試行", exact: true});
-    await expect(retry).toBeEnabled();
+    await expect(retry).toHaveCount(0);
+    await expect(dialog(window)).toContainText("データベースの変更は未送信です");
     await expect(dialog(window).getByRole("button", {name: "列変更の保存結果を確認", exact: true})).toHaveCount(0);
     await dialog(window).press("Escape");
     await expect(dialog(window)).toBeVisible();
@@ -82,20 +84,15 @@ test("failed durable retention stays unsent, modal retry repeats the exact check
     expect(prepared.family).toBe("property");
     expect(prepared.operation.command.change).toMatchObject({kind: "add", property: {name: "Retry column", type: "text"}});
     expect(await r5Database(window, owner.id)).toEqual(before);
-    // Scope to the modal: the inert App banner has a same-named retry button.
-    await Promise.all([window.waitForEvent("domcontentloaded"), retry.click()]);
-    await expect(dialog(window)).toBeHidden(); await r5SettingsSaved(window);
-    await expect(window.locator(".r6-recovery-status")).toHaveAttribute("data-recovery-state", "saved");
-    const finished = await retryGate(app);
-    expect(finished.writes[1]).toEqual(finished.writes[0]);
-    expect(finished.events.indexOf("recovery:stored")).toBeLessThan(finished.events.indexOf("property:commit"));
-    expect(finished.commits).toEqual([prepared.operation]);
-    expect(finished.resolves).toEqual([]); expect(finished.commitResults).toHaveLength(1);
-    expect(finished.commitResults[0].status).toBe("applied");
+    await window.keyboard.press("Escape");
+    await expect(dialog(window)).toContainText("再送を停止しました");
     const after = await r5Database(window, owner.id);
-    expect(after.revision).toBe(before.revision + 1); expect(after.records).toEqual(before.records);
-    const id = prepared.operation.command.change.property.id;
-    expect(after.settings.properties.filter((property) => property.id === id)).toEqual([{id, name: "Retry column", type: "text"}]);
+    expect(after).toEqual(before);
+    const finished = await retryGate(app);
+    expect(finished.writes).toEqual(failed.writes);
+    expect(finished.commits).toEqual([]);
+    expect(finished.resolves).toEqual([]);
+    expect(finished.events).toEqual(["recovery:failed-before-handler"]);
     assertR5LegacyUnchanged(data);
   } finally {await disposeR5(data, app);}
 });
@@ -110,16 +107,17 @@ test("explicit re-preview reads the external owner revision without applying, th
     await dialog(window).getByRole("button", {name: "列名を変更 メモ", exact: true}).click();
     await dialog(window).getByLabel("列名", {exact: true}).fill("Fresh memo");
     await app.evaluate(({ipcMain}, ownerId) => {
-      const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request");
+      const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
       const gate: any = ((globalThis as any).r6FreshPreviewGate = {reads: [], previews: [], commits: []});
-      ipc.removeHandler("folio:request");
-      ipc.handle("folio:request", async (event: any, request: any) => {
-        const result = await original(event, request);
+      ipc.removeHandler("folio:request:diagnostic-v1");
+      ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
+        const reply = await original(event, request);
+        const result = reply.valueSlot?.value;
         if (request.type === "database:read" && request.databasePageId === ownerId)
           gate.reads.push({revision: result.page.revision, title: result.page.title});
         if (request.type === "property:preview") gate.previews.push({request: structuredClone(request), result});
         if (request.type === "property:commit") gate.commits.push({operation: structuredClone(request.operation), result});
-        return result;
+        return reply;
       });
     }, owner.id);
     await preview(window);

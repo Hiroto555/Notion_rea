@@ -252,7 +252,7 @@ test("W3 rich block cut/paste consumes identity once and copy assigns every desc
   }
 });
 
-test("W3 backup failure retains the rich draft and leaves the saved page untouched", async () => {
+test("W3 backup failure keeps the rich draft and checks the same receipt without resending", async () => {
   const data = r4Data();
   let app: ElectronApplication | undefined;
   try {
@@ -265,6 +265,18 @@ test("W3 backup failure retains the rich draft and leaves the saved page untouch
     const id = await w
       .locator(".folio-editor")
       .getAttribute("data-document-id");
+    await app.evaluate(({ipcMain}) => {
+      const ipc = ipcMain as any, lane = "folio:request:diagnostic-v1";
+      const original = ipc._invokeHandlers.get(lane);
+      const calls: unknown[] = ((globalThis as any).backupFailureSaveCalls = []);
+      ipc.removeHandler(lane);
+      ipc.handle(lane, async (event: unknown, request: any) => {
+        const result = await original(event, request);
+        if (request.type === "save:commit" || request.type === "save:resolve")
+          calls.push({type: request.type, operation: structuredClone(request.operation)});
+        return result;
+      });
+    });
     const block = join(data.root, "backups");
     expect(existsSync(block)).toBe(false);
     writeFileSync(block, "synthetic blocked backup destination", {
@@ -278,7 +290,7 @@ test("W3 backup failure retains the rich draft and leaves the saved page untouch
       .poll(() => w.locator(".save-state").textContent())
       .not.toBe("保存済み");
     await expect(
-      w.getByRole("button", { name: "保存を再試行", exact: true }),
+      w.getByRole("button", { name: "保存結果を確認", exact: true }),
     ).toBeVisible();
     const blocked = await w.evaluate(() =>
       window.folio.request<any>({ type: "load" }),
@@ -291,19 +303,20 @@ test("W3 backup failure retains the rich draft and leaves the saved page untouch
       "synthetic blocked backup destination",
     );
     unlinkSync(block);
-    await w.getByRole("button", { name: "保存を再試行", exact: true }).click();
-    // Resolve-first retry now keeps the original revision and operation ID.
-    // With no competing edit, fixing the backup destination permits one save.
-    await expect(w.locator(".save-state")).toHaveText("保存済み");
+    await w.getByRole("button", { name: "保存結果を確認", exact: true }).click();
+    const saveCalls = () => app!.evaluate(() => (globalThis as any).backupFailureSaveCalls);
+    await expect.poll(async () => (await saveCalls()).map((c: any) => c.type)).toEqual(["save:commit", "save:resolve"]);
+    const [write, lookup] = await saveCalls();
+    expect(lookup.operation).toEqual(write.operation);
+    await expect(w.getByRole("alert")).toContainText("変更は再送されません");
+    await expect(w.locator(".save-state[data-state]")).toHaveAttribute("data-state", "error");
     await expect(w.locator(".folio-editor table")).toBeVisible();
-    const afterRetry = await w.evaluate(() =>
-      window.folio.request<any>({ type: "load" }),
-    );
-    const restored = afterRetry.pages.find((p: any) => p.id === id);
-    expect(restored.revision).toBe(before.pages.find((p: any) => p.id === id).revision + 1);
-    expect(restored.doc.content).toEqual(await w.locator(".folio-editor").evaluate((el) => (el as any).editor.getJSON().content));
-    expect(JSON.stringify(restored.doc)).toContain("callout-root");
-    expect(existsSync(block)).toBe(true);
+    const current = await w.evaluate(() => window.folio.request<any>({type: "load"}));
+    expect(current.pages.find((p: any) => p.id === id)).toEqual(before.pages.find((p: any) => p.id === id));
+    const draft = await w.locator(".folio-editor").evaluate(el => (el as any).editor.getJSON());
+    expect(draft.content).toEqual(write.operation.patch.doc.content);
+    expect(JSON.stringify(draft)).toContain("callout-root");
+    expect(existsSync(block)).toBe(false);
   } finally {
     await disposeR4(data, app);
   }

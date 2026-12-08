@@ -13,8 +13,9 @@ export type Session = {
   inputsDir: string;
   restart: () => Promise<void>;
 };
-export const test = base.extend<{ folio: Session }>({
-  folio: async ({}, use, info) => {
+export const test = base.extend<{ folio: Session; experimentalSharedUi: boolean }>({
+  experimentalSharedUi: [false, { option: true }],
+  folio: async ({ experimentalSharedUi }, use, info) => {
     const root = fixtureRoot("next-round-");
     const folder = join(root, "workspace"), exportsDir = join(root, "exports"), inputsDir = join(root, "inputs");
     mkdirSync(folder); mkdirSync(exportsDir); mkdirSync(inputsDir);
@@ -23,7 +24,9 @@ export const test = base.extend<{ folio: Session }>({
     const record = (stage: string, detail?: unknown) => diagnostics.push({ stage, time: new Date().toISOString(), detail });
     const start = async () => {
       record("launch-start", { url: process.env.FOLIO_DEV_URL || "production" });
-      app = await electron.launch(fixtureElectronOptions(folder));
+      const options = fixtureElectronOptions(folder);
+      if (experimentalSharedUi) options.env.FOLIO_EXPERIMENTAL_SHARED_UI = "1";
+      app = await electron.launch(options);
       const child = app.process();
       record("launch-complete", { pid: child.pid });
       await app.evaluate(({ app, BrowserWindow }) => {

@@ -250,7 +250,7 @@ test("inline table edits call record patches with pageId and never save rows", a
     .poll(async () => (await storedRecord(page, "rec-alpha"))?.values.status)
     .toBe("完了");
 
-  const done = row.locator('input[type="checkbox"]');
+  const done = row.getByRole("checkbox", {name: "完了 Alpha inline", exact: true});
   await done.check();
   await expect
     .poll(async () => (await storedRecord(page, "rec-alpha"))?.values.done)

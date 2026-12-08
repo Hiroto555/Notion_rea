@@ -1,28 +1,32 @@
 import { test, expect } from "./next-round-fixture";
 
+test.use({ experimentalSharedUi: true });
+
 // Presentation-only fixtures. These do not establish network, native dialog,
 // restart, or data-preservation behavior; those need separate acceptance.
 test("shows bounded conflict excerpts and explains what is excluded", async ({folio}) => {
   await folio.app.evaluate(({ipcMain}) => {
     const ipc = ipcMain as any;
-    const original = ipc._invokeHandlers.get("folio:request");
+    const lane = "folio:request:diagnostic-v1";
+    const original = ipc._invokeHandlers.get(lane);
+    const success = (value: unknown) => ({tag: "folio-request-result", version: 1, ok: true, valueSlot: {present: true, value}});
     const page = (title: string, text: string) => JSON.stringify({payload: {tables: {pages: [["page-1", JSON.stringify({
       id: "page-1", title, deletedAt: null, doc: {type: "doc", content: [{type: "paragraph", content: [{type: "text", text}]}]},
     })], ["record-1", JSON.stringify({id: "record-1", title: "レコード", deletedAt: null, doc: {type: "doc"}})]],
       record_memberships: [["record-1", "database-1", 0, JSON.stringify({status: text})]]}}});
     const local = {side: "local", revision: 1, checkpointHash: "a".repeat(64), pages: 1, assets: 0, bytes: 10};
     const remote = {side: "remote", revision: 2, checkpointHash: "b".repeat(64), pages: 1, assets: 0, bytes: 10};
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, req: any) => {
-      if (req.type === "sync:status") return {available: true, connection: "connected", running: false, lastSuccessAt: null, lastError: null,
-        workspace: {receivedCursor: 2, appliedRevision: 1, generation: 2, cleanGeneration: 1, pending: false, conflict: true}};
-      if (req.type === "sync:restartStatus") return {available: false};
-      if (req.type === "sync:conflict") return {available: true, archives: [], archiveCount: 0,
+    ipc.removeHandler(lane);
+    ipc.handle(lane, async (event: any, req: any) => {
+      if (req.type === "sync:status") return success({available: true, connection: "connected", running: false, lastSuccessAt: null, lastError: null,
+        workspace: {receivedCursor: 2, appliedRevision: 1, generation: 2, cleanGeneration: 1, pending: false, conflict: true}});
+      if (req.type === "sync:restartStatus") return success({available: false});
+      if (req.type === "sync:conflict") return success({available: true, archives: [], archiveCount: 0,
         conflict: {operationId: "conflict-1", localGeneration: 1, local, remote,
-          status: {receivedCursor: 2, appliedRevision: 1, generation: 2, cleanGeneration: 1, pending: false}}};
-      if (req.type === "sync:conflictCandidate") return {operationId: "conflict-1", side: req.side,
+          status: {receivedCursor: 2, appliedRevision: 1, generation: 2, cleanGeneration: 1, pending: false}}});
+      if (req.type === "sync:conflictCandidate") return success({operationId: "conflict-1", side: req.side,
         revision: req.expectedRevision, checkpointHash: req.expectedCheckpointHash, bytes: 10,
-        checkpointJson: req.side === "local" ? page("ローカル題名", "ローカル本文") : page("リモート題名", "リモート本文")};
+        checkpointJson: req.side === "local" ? page("ローカル題名", "ローカル本文") : page("リモート題名", "リモート本文")});
       return original(event, req);
     });
   });
@@ -43,18 +47,20 @@ test("shows bounded conflict excerpts and explains what is excluded", async ({fo
 test("shows restart reservation and cancellation as provisional", async ({folio}) => {
   await folio.app.evaluate(({ipcMain}) => {
     const ipc = ipcMain as any;
-    const original = ipc._invokeHandlers.get("folio:request");
+    const lane = "folio:request:diagnostic-v1";
+    const original = ipc._invokeHandlers.get(lane);
+    const success = (value: unknown) => ({tag: "folio-request-result", version: 1, ok: true, valueSlot: {present: true, value}});
     let requested = false;
     const reservationId = "00000000-0000-4000-8000-000000000001";
     const view = () => ({available: true, state: requested ? "requested" : "idle", scheduled: false,
       targetRevision: 3, reservationId: requested ? reservationId : undefined, canRequest: !requested, canCancel: requested, reason: null});
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, req: any) => {
-      if (req.type === "sync:status") return {available: true, connection: "connected", running: false, lastSuccessAt: null, lastError: null,
-        workspace: {receivedCursor: 3, appliedRevision: 2, generation: 1, cleanGeneration: 1, pending: false, conflict: false}};
-      if (req.type === "sync:restartStatus") return view();
-      if (req.type === "sync:restartRequest") {requested = true; return {result: "prepared", view: view()};}
-      if (req.type === "sync:restartCancel") {if (req.reservationId !== reservationId) throw new Error("fixture reservation ID changed"); requested = false; return {result: "cancelled", view: view()};}
+    ipc.removeHandler(lane);
+    ipc.handle(lane, async (event: any, req: any) => {
+      if (req.type === "sync:status") return success({available: true, connection: "connected", running: false, lastSuccessAt: null, lastError: null,
+        workspace: {receivedCursor: 3, appliedRevision: 2, generation: 1, cleanGeneration: 1, pending: false, conflict: false}});
+      if (req.type === "sync:restartStatus") return success(view());
+      if (req.type === "sync:restartRequest") {requested = true; return success({result: "prepared", view: view()});}
+      if (req.type === "sync:restartCancel") {if (req.reservationId !== reservationId) throw new Error("fixture reservation ID changed"); requested = false; return success({result: "cancelled", view: view()});}
       return original(event, req);
     });
   });

@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { observeDrag, dragEvidence } from "./drag-observer";
+import { elapseVersionInterval } from "./version-history-clock";
 import { beginRealDrag } from "./real-drag";
 import { fixtureElectronOptions, fixtureRoot } from "./fixture-isolation";
 import { killFixture, launchFixture } from "./recovery-ci-runtime";
@@ -157,9 +158,11 @@ test("F01 same-page sidebar/search reselection keeps editor, attachment, link an
   await openDialog(file);
   await window.getByRole("button", { name: "添付", exact: true }).click();
   await expect(window.locator(".folio-editor")).toContainText("note.txt");
+  await window.locator(".folio-editor").press("End");
+  await window.locator(".folio-editor").press("Enter");
   await clickPageLink(documentEditor(window));
   await window.getByLabel("検索キーワード").fill("アイデアノート");
-  await window.locator(".search-results button").first().click();
+  await window.locator(".search-results button").filter({ hasText: "アイデアノート" }).click();
   await expect(window.locator(".folio-editor")).toContainText("アイデアノート");
   const html = join(exportsDir, "export.html");
   await saveDialog(html);
@@ -246,11 +249,11 @@ test("F11 editing during move and delayed load keeps local patch and durable rev
   dragObserved = true;
   await app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any;
-    const original = ipc._invokeHandlers.get("folio:request");
+    const original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     let armed = false;
     (globalThis as any).moveRequests = [];
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, req: any) => {
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, req: any) => {
       (globalThis as any).moveRequests.push({
         type: req.type,
         id: req.id ?? req.operation?.pageId,
@@ -403,7 +406,7 @@ test("F02 full-text search, preview, count and in-page selection cross inline ma
     await expect(window.locator(".search-results small")).toContainText(word);
     await window.keyboard.press("Enter");
     await window.keyboard.press(primary("f"));
-    await window.getByLabel("ページ内検索").fill(word);
+    await window.getByLabel("ページ内検索", { exact: true }).fill(word);
     await expect(window.locator(".page-find")).toContainText("1 件");
     await window.getByRole("button", { name: "表示", exact: true }).click();
     // Tiptap focuses on the next animation frame. Check the completed user
@@ -430,6 +433,7 @@ test("F04 DB delete Undo, restart history restore and property history retain ID
     const s = await globalThis.window.folio.request<any>({ type: "load" });
     return s.pages.find((p: any) => p.title === "プロジェクト");
   });
+  elapseVersionInterval(folder, original.id);
   await window
     .getByLabel("削除 ワークスペースを整える", { exact: true })
     .click();
@@ -439,6 +443,7 @@ test("F04 DB delete Undo, restart history restore and property history retain ID
     .click();
   await expect(window.locator("tbody tr")).toHaveCount(3);
   await saved();
+  elapseVersionInterval(folder, original.id);
   await window
     .getByLabel("削除 ワークスペースを整える", { exact: true })
     .click();
@@ -446,6 +451,7 @@ test("F04 DB delete Undo, restart history restore and property history retain ID
   await stop();
   await launch();
   await expect(window.locator("tbody tr")).toHaveCount(2);
+  await openInspector(window);
   await window
     .getByRole("button", { name: "変更履歴を見る", exact: true })
     .click();
@@ -469,6 +475,7 @@ test("F04 DB delete Undo, restart history restore and property history retain ID
     original.id,
   );
   expect(restored.database).toEqual(original.database);
+  elapseVersionInterval(folder, original.id);
   await window
     .locator('[data-settings-menu-trigger="view-options"]')
     .click();
@@ -479,6 +486,7 @@ test("F04 DB delete Undo, restart history restore and property history retain ID
   await window.getByRole("button", { name: "追加", exact: true }).click();
   await expect(window.locator("thead")).toContainText("追加列");
   await saved();
+  await openInspector(window);
   await window
     .getByRole("button", { name: "変更履歴を見る", exact: true })
     .click();

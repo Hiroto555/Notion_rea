@@ -154,14 +154,15 @@ async function gate(
 ) {
   await app.evaluate(({ ipcMain }, config) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     const trace: any = ((globalThis as any).r6RecoveryGate = {
       calls: [],
       injected: false,
     });
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
-      const result = await original(event, request);
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
+      const reply = await original(event, request);
+      const result = reply.valueSlot?.value;
       const call = { request, result };
       if (
         [
@@ -192,13 +193,13 @@ async function gate(
             commandKind: result.commandKind,
             message: "R6 synthetic receipt temporarily unavailable",
           };
-          return call.result;
+          return {...reply, valueSlot: {present: true, value: call.result}};
         }
         if (config.mode === "lost")
           throw new Error("R6 synthetic post-COMMIT ACK loss");
         await new Promise<void>(() => {});
       }
-      return result;
+      return reply;
     });
   }, config);
 }
@@ -699,7 +700,7 @@ test("external revision after SIGKILL blocks resume; copy ACK loss retries once 
       .getByRole("button", { name: "別ページに復旧", exact: true })
       .click();
     await expect(dialog.getByRole("alert")).toContainText(
-      "R6 synthetic post-COMMIT ACK loss",
+      "安全に分類できないため結果は未確認として停止しました",
     );
     expect(readFileSync(journalPath(data), "utf8")).toBe(captured);
     const firstCopy = (await r5Snapshot(window)).pages.filter(

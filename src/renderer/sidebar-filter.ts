@@ -19,6 +19,7 @@ export interface SidebarFilterResult {
 export function filterSidebarTree(
   pages: readonly SidebarFilterablePage[],
   rawQuery: string,
+  tags: Readonly<Record<string, readonly string[]>> = {},
 ): SidebarFilterResult {
   const query = rawQuery.trim().toLowerCase();
   if (!query) {
@@ -39,7 +40,10 @@ export function filterSidebarTree(
 
   for (const page of pages) {
     const title = (page.title || "無題").toLowerCase();
-    if (!title.includes(query)) continue;
+    const matches = query.startsWith("#") && query.length > 1
+      ? (tags[page.id] ?? []).some(tag => tag.toLowerCase() === query.slice(1)) || title.includes(query)
+      : title.includes(query);
+    if (!matches) continue;
     matchedIds.add(page.id);
     visibleIds.add(page.id);
 

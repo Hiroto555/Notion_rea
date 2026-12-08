@@ -524,10 +524,10 @@ type BackupCall = {
 export async function installBackupRecorder(app: ElectronApplication) {
   await app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any;
-    const original = ipc._invokeHandlers.get("folio:request");
+    const original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     const calls: BackupCall[] = ((globalThis as any).__r8BackupCalls = []);
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       const backupRequest =
         typeof request?.type === "string" && /backup/i.test(request.type);
       const copy = (value: unknown) => {
@@ -538,14 +538,15 @@ export async function installBackupRecorder(app: ElectronApplication) {
         }
       };
       try {
-        const result = await original(event, request);
+        const reply = await original(event, request);
+        const result = reply.valueSlot?.value;
         if (backupRequest)
           calls.push({
             type: request.type,
             request: copy(request),
             result: copy(result),
           });
-        return result;
+        return reply;
       } catch (error) {
         if (backupRequest)
           calls.push({

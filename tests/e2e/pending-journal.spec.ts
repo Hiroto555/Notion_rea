@@ -24,7 +24,7 @@ test("manual unsaved journal preserves later input and never overwrites an exist
     });
     await title.fill("First unsaved title");
     await expect(window.getByRole("alert")).toContainText("競合");
-    await window.getByRole("button", { name: "保存を再試行" }).click();
+    await expect(window.getByRole("button", {name: "保存を再試行", exact: true})).toHaveCount(0);
     await expect(window.getByRole("alert")).toContainText("安全に再試行できません");
     const afterRetry = await window.evaluate(async (id) => {
       const snapshot = await globalThis.window.folio.request<any>({ type: "load" });
@@ -65,7 +65,7 @@ test("manual unsaved journal preserves later input and never overwrites an exist
       dialog.showSaveDialog = (async () => ({ canceled: false, filePath: target })) as typeof dialog.showSaveDialog;
     }, destination);
     await journalButton.click();
-    await expect(window.getByRole("alert")).toContainText("already exists");
+    await expect(window.getByRole("alert")).toContainText("安全に分類できないため結果は未確認として停止しました");
     expect(readFileSync(destination, "utf8")).toBe(bytes);
     await expect(title).toHaveValue("Later unsaved title");
   } finally {

@@ -159,10 +159,10 @@ test("page order repair keeps a lost reply pending until saved state is reloaded
   const dialog = await openRepair(session);
   await session.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any;
-    const original = ipc._invokeHandlers.get("folio:request");
+    const original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     (globalThis as any).orderRepairCalls = 0;
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       const result = await original(event, request);
       if (request.type === "pageOrder:apply") {
         (globalThis as any).orderRepairCalls++;

@@ -44,10 +44,10 @@ for (const order of ["older-first", "newer-first"] as const) {
       ).toBeEnabled();
       await app.evaluate(({ ipcMain }) => {
         const ipc = ipcMain as any,
-          original = ipc._invokeHandlers.get("folio:request");
+          original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
         (globalThis as any).recordReadReleases = {};
-        ipc.removeHandler("folio:request");
-        ipc.handle("folio:request", async (event: any, request: any) => {
+        ipc.removeHandler("folio:request:diagnostic-v1");
+        ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
           const result = await original(event, request);
           if (request.type === "record:read")
             await new Promise<void>((release) => {
@@ -147,21 +147,19 @@ test("a delayed record read cannot supersede a committed database creation", asy
     ).toBeEnabled();
     await app.evaluate(({ ipcMain }, recordId) => {
       const ipc = ipcMain as any,
-        original = ipc._invokeHandlers.get("folio:request");
+        original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
       const race: any = ((globalThis as any).recordCreateRace = {});
-      ipc.removeHandler("folio:request");
-      ipc.handle("folio:request", async (event: any, request: any) => {
+      ipc.removeHandler("folio:request:diagnostic-v1");
+      ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
         const result = await original(event, request);
         if (request.type === "record:read" && request.pageId === recordId) {
           await new Promise<void>((release) => {
             race.releaseRead = release;
           });
           race.readReturned = true;
-        } else if (request.type === "create" && request.kind === "database") {
-          race.createdId = result.id;
-          race.holdNextLoad = true;
-        } else if (request.type === "load" && race.holdNextLoad) {
-          race.holdNextLoad = false;
+        } else if (request.type === "database:commit" && request.operation.command.kind === "createDatabase") {
+          race.createdId = result.valueSlot.value.page.id;
+          // The creation response already carries the committed page and database.
           await new Promise<void>((release) => {
             race.releaseLoad = release;
           });
@@ -182,6 +180,7 @@ test("a delayed record read cannot supersede a committed database creation", asy
       .toBe("function");
     await window.keyboard.press(`${mod}+p`);
     await window.getByTitle("新しいデータベース", { exact: true }).click();
+    await window.getByRole("button", {name: "作成", exact: true}).click();
     await expect
       .poll(() =>
         app!.evaluate(
@@ -194,7 +193,7 @@ test("a delayed record read cannot supersede a committed database creation", asy
     );
     expect(createdId).toBeTruthy();
 
-    // Release the old read while the creation's post-commit refresh is still held.
+    // Release the old read while the creation's post-commit acknowledgment is still held.
     await app.evaluate(() =>
       (globalThis as any).recordCreateRace.releaseRead(),
     );
@@ -204,7 +203,7 @@ test("a delayed record read cannot supersede a committed database creation", asy
       )
       .toBe(true);
     // A separate round trip and rendering opportunities let the released read
-    // reach the renderer before the creation refresh can complete.
+    // reach the renderer before the creation acknowledgment can be installed.
     await window.evaluate(async () => {
       await globalThis.window.folio.request<any>({ type: "load" });
       await new Promise<void>((done) =>
@@ -248,7 +247,7 @@ test("a delayed record read cannot supersede a committed database creation", asy
   }
 });
 
-test("a trashed registered record cannot be restored through the generic UI", async () => {
+test("trash restores a registered record with its original owner and identity", async () => {
   const root = fixtureRoot("record-trash-guard-");
   const store = new Store(join(root, "workspace.sqlite"));
   const owner = store.create(null, "database", "Protected owner");
@@ -271,13 +270,15 @@ test("a trashed registered record cannot be restored through the generic UI", as
     const row = trash
       .locator(".dialog-list > div")
       .filter({ hasText: "Protected trashed record" });
-    await expect(row.getByRole("button", { name: "復元" })).toBeDisabled();
+    await row.getByRole("button", { name: "復元" }).click();
+    await expect(row).toHaveCount(0);
     const after = await window.evaluate(
       (pageId) =>
         globalThis.window.folio.request<any>({ type: "record:get", pageId }),
       record.pageId,
     );
-    expect(after.deletedAt).not.toBeNull();
+    expect(after.deletedAt).toBeNull();
+    expect(after.pageId).toBe(record.pageId);
     expect(after.databasePageId).toBe(owner.id);
   } finally {
     await killFixture(app);

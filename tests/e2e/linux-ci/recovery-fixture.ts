@@ -206,6 +206,8 @@ export const test = base.extend<{ recovery: RecoverySession }>({
         archives,
         pageId: page.id,
         openPanel: async () => {
+          const tools = s.window.locator(".workspace-tools");
+          if (await tools.getAttribute("open") === null) await tools.locator(":scope > summary").click();
           await s.window
             .locator(".conflict-recovery-details > summary")
             .click();

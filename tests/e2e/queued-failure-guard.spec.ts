@@ -26,10 +26,10 @@ test("a failed first save blocks later queued input without discarding it", asyn
     expect(original).toBeTruthy();
     await app.evaluate(({ ipcMain }) => {
       const ipc = ipcMain as any,
-        original = ipc._invokeHandlers.get("folio:request");
+        original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
       (globalThis as any).guardedUpdates = [];
-      ipc.removeHandler("folio:request");
-      ipc.handle("folio:request", async (event: any, request: any) => {
+      ipc.removeHandler("folio:request:diagnostic-v1");
+      ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
         if (request.type === "save:commit") {
           (globalThis as any).guardedUpdates.push(request);
           await new Promise<void>((release) => {

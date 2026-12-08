@@ -154,7 +154,13 @@ export function inspectValidatedConflict(
   return {
     operationId: conflict.operation.operationId,
     localGeneration,
-    status,
+    status: {
+      receivedCursor: status.receivedCursor,
+      appliedRevision: status.appliedRevision,
+      generation: status.generation,
+      cleanGeneration: status.cleanGeneration,
+      pending: status.pending,
+    },
     local: checkpointSummary(
       "local",
       conflict.operation.baseRevision,

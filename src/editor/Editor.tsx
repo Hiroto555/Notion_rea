@@ -30,6 +30,7 @@ import {
 import { DOMSerializer, Fragment } from "@tiptap/pm/model";
 import { validDocument } from "../shared/validation";
 import { fileFits } from "../shared/limits";
+import { copyText } from "./copy-text";
 import { BlockClipboard, BLOCK_CLIPBOARD_TYPE } from "./block-clipboard";
 import {
   useEditor,
@@ -208,7 +209,7 @@ const commands: Command[] = [
         {
           type: "bulletList",
           content: [
-            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "" }] }] },
+            { type: "listItem", content: [{ type: "paragraph" }] },
           ],
         },
         {
@@ -219,7 +220,7 @@ const commands: Command[] = [
         {
           type: "taskList",
           content: [
-            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "" }] }] },
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph" }] },
           ],
         },
       ]),
@@ -530,15 +531,15 @@ export function Editor({
         if(shared&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="z"){event.preventDefault();if(event.shiftKey)shared.onRedo();else shared.onUndo();return true;}
         const s = slashRef.current;
         if (!s) {
-          if (editable && !shared && editor) {
+          if (view.editable && !shared) {
             const action = resolveBlockShortcutEvent(event);
             if (action) {
-              const currentContent = ((editor.getJSON() as Doc).content ?? []) as Doc[];
+              const currentContent = (view.state.doc.toJSON() as Doc).content ?? [];
               const activeIndex = view.state.selection.$from.index(0);
               const result = applyBlockShortcut(currentContent, activeIndex, action);
               if (result.changed) {
                 event.preventDefault();
-                const next = editor.schema.nodeFromJSON({
+                const next = view.state.schema.nodeFromJSON({
                   type: "doc",
                   content: result.content,
                 });
@@ -1289,12 +1290,12 @@ export function Editor({
       </label>
       <button type="button" className="code-block-copy" onClick={() => {
         const text = activeCodeBlockText(editor);
-        if (text == null || !navigator.clipboard?.writeText) return;
-        void navigator.clipboard.writeText(text).then(() => {
+        if (text == null) return;
+        void copyText(text).then(() => {
           setCodeCopied(true);
           if (codeCopyTimer.current) clearTimeout(codeCopyTimer.current);
           codeCopyTimer.current = setTimeout(() => setCodeCopied(false), 1500);
-        }).catch(() => {});
+        }).catch(() => onError("コードをクリップボードにコピーできませんでした。"));
       }}>{codeCopied ? "コピー済み" : "コードをコピー"}</button></div>}
       <details
         ref={editMenu}
