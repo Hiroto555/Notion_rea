@@ -622,7 +622,7 @@ export const requestSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("export"),
     name: z.string().max(500),
-    format: z.enum(["md", "html", "json"]),
+    format: z.enum(["md", "html", "json", "pdf"]),
     content: z
       .string()
       .refine(fileFits, "書き出しの上限はUTF-8で30,000,000 bytesです"),

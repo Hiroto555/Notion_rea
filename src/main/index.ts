@@ -741,7 +741,34 @@ if (startupError) {
           assertPrivateOperationAuthority();
           if (result.canceled || !result.filePath) return null;
           assertExternalOutput(dataDir, result.filePath);
-          writeFileSync(result.filePath, req.content, "utf8");
+          if (req.format === "pdf") {
+            const pdfWin = new BrowserWindow({
+              show: false,
+              width: 960,
+              height: 1280,
+              webPreferences: {
+                javascript: false,
+                sandbox: true,
+                contextIsolation: true,
+                nodeIntegration: false,
+                webSecurity: true,
+              },
+            });
+            try {
+              await pdfWin.loadURL(
+                "data:text/html;charset=utf-8," + encodeURIComponent(req.content),
+              );
+              const pdfBuffer = await pdfWin.webContents.printToPDF({
+                printBackground: true,
+                pageSize: "A4",
+              });
+              writeFileSync(result.filePath, pdfBuffer);
+            } finally {
+              if (!pdfWin.isDestroyed()) pdfWin.destroy();
+            }
+          } else {
+            writeFileSync(result.filePath, req.content, "utf8");
+          }
           return result.filePath;
         }
         if (req.type === "import") {

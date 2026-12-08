@@ -1,6 +1,7 @@
 import type { FilterValue, Property } from "../shared/types";
 import { cellPatchValue } from "./database-ui";
 import { parsePropertyNumberInput } from "./property-number-input";
+import { detectSmartTextMeta } from "./timeline-view";
 import "./database.css";
 
 /**
@@ -97,30 +98,58 @@ export function PropertyField({
         onChange={(event) => onChange(event.target.checked)}
       />
     );
+  const smart = property.type === "text" ? detectSmartTextMeta(text) : { kind: "text" as const };
   return (
-    <input
-      className="r3-property-control"
-      id={id}
-      aria-label={ariaLabel}
-      type={
-        property.type === "date"
-          ? "date"
-          : property.type === "number"
-            ? "number"
-            : "text"
-      }
-      step={property.type === "number" ? "any" : undefined}
-      value={text}
-      disabled={disabled}
-      maxLength={property.type === "text" ? 10_000 : undefined}
-      onChange={(event) => commit(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") {
-          event.preventDefault();
-          event.currentTarget.blur();
+    <div className="r3-property-field-wrap">
+      <input
+        className="r3-property-control"
+        id={id}
+        aria-label={ariaLabel}
+        type={
+          property.type === "date"
+            ? "date"
+            : property.type === "number"
+              ? "number"
+              : "text"
         }
-      }}
-    />
+        step={property.type === "number" ? "any" : undefined}
+        value={text}
+        disabled={disabled}
+        maxLength={property.type === "text" ? 10_000 : undefined}
+        onChange={(event) => commit(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      {smart.kind === "url" && smart.href && (
+        <a
+          className="r3-smart-link"
+          href={smart.href}
+          target="_blank"
+          rel="noreferrer noopener"
+          title={smart.href}
+        >
+          ↗ リンク
+        </a>
+      )}
+      {smart.kind === "email" && smart.href && (
+        <a className="r3-smart-link" href={smart.href} title={text}>
+          ✉ メール
+        </a>
+      )}
+      {smart.kind === "multiselect" && smart.tokens && (
+        <div className="r3-smart-tags" aria-label="マルチセレクトタグ">
+          {smart.tokens.map((tok) => (
+            <span key={tok} className="r3-smart-tag">
+              {tok}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

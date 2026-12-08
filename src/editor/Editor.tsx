@@ -356,6 +356,58 @@ const commands: Command[] = [
         },
       ]),
   },
+  {
+    name: "2カラム段組み (/2col)",
+    hint: "左右2列のマルチカラムレイアウトを挿入",
+    key: "2col columns two column layout 段組み 2列 カラム",
+    run: (chain) =>
+      chain.insertContent({
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "左カラム" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "右カラム" }] }],
+              },
+            ],
+          },
+        ],
+      }),
+  },
+  {
+    name: "3カラム段組み (/3col)",
+    hint: "3列のマルチカラムレイアウトを挿入",
+    key: "3col columns three column layout 段組み 3列 カラム",
+    run: (chain) =>
+      chain.insertContent({
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "カラム 1" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "カラム 2" }] }],
+              },
+              {
+                type: "tableCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "カラム 3" }] }],
+              },
+            ],
+          },
+        ],
+      }),
+  },
 ];
 function matchingCommands(query: string) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);

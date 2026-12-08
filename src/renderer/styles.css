@@ -2861,3 +2861,29 @@ kbd {
 .toast-dismiss:hover { opacity: 1; background: rgba(255, 255, 255, 0.14); }
 .child-pages-add { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--line); color: var(--text-soft); }
 .child-pages-add:hover { background: var(--hover); color: var(--text); }
+
+.comments-panel { display: flex; flex-direction: column; gap: 8px; }
+.comments-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.comments-toggle-resolved { font-size: 10px; color: var(--text-soft); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); }
+.comments-toggle-resolved:hover { background: var(--hover); color: var(--text); }
+.comments-form { display: flex; gap: 4px; }
+.comments-form input { flex: 1; min-width: 0; font-size: 11px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--text); }
+.comments-form button { font-size: 11px; padding: 4px 8px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.comments-empty { margin: 0; font-size: 11px; color: var(--text-faint); }
+.comments-list, .synced-blocks-list { display: flex; flex-direction: column; gap: 6px; }
+.comment-card, .synced-block-card { padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); display: flex; flex-direction: column; gap: 4px; }
+.comment-card.is-resolved { opacity: 0.6; }
+.comment-quote { margin: 0; padding: 2px 6px; border-left: 2px solid var(--accent); font-size: 10px; color: var(--text-soft); }
+.comment-body { margin: 0; font-size: 11.5px; color: var(--text); white-space: pre-wrap; }
+.comment-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.comment-meta small { font-size: 9.5px; color: var(--text-faint); }
+.comment-actions { display: flex; gap: 6px; }
+.comment-actions button { font-size: 10px; color: var(--text-soft); }
+.comment-actions button:hover { color: var(--text); text-decoration: underline; }
+.comment-replies { border-top: 1px dashed var(--line); padding-top: 4px; display: flex; flex-direction: column; gap: 3px; }
+.comment-reply { display: flex; justify-content: space-between; gap: 6px; font-size: 10.5px; color: var(--text-soft); }
+.synced-block-form { display: flex; flex-direction: column; gap: 5px; }
+.synced-block-form input, .synced-block-form textarea { font-size: 11px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--text); }
+.synced-block-form button { align-self: flex-end; font-size: 11px; padding: 4px 10px; border-radius: 5px; background: var(--accent); color: #fff; }
+.synced-block-card strong { font-size: 11.5px; color: var(--text); }
+.synced-block-card p { margin: 0; font-size: 10.5px; color: var(--text-soft); white-space: pre-wrap; }

@@ -85,6 +85,7 @@ import {
   type RelatedItem,
   type RollupAggregation,
 } from "./relation-rollup";
+import { buildTimelineModel } from "./timeline-view";
 import { FilterBuilder } from "./FilterBuilder";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
@@ -124,6 +125,8 @@ export type DatabasePresentationComponentProps = DatabasePresentationProps & {
   /** Parent-owned body documents keyed by record page id. Missing or errored
    * entries are omitted; the read-only renderer never loads bodies itself. */
   recordBodies?: Readonly<Record<string, Doc | undefined>>;
+  /** Optional cross-DB / workspace pages & records available for Relations & Rollups. */
+  externalRelatedItems?: readonly RelatedItem[];
 };
 
 type SettingsWriter = {
@@ -679,7 +682,7 @@ function ReadOnlyDatabasePresentation({
 }
 
 function EditableDatabasePresentation({
-  hideNavigation = false, recordBodies, renderLiveTable, tableLayout,
+  hideNavigation = false, recordBodies, renderLiveTable, tableLayout, externalRelatedItems = [],
   value,
   callbacks,
   databasePageId,
@@ -735,6 +738,7 @@ function EditableDatabasePresentation({
     loadRelationConfig(databaseId),
   );
   const [relationForm, setRelationForm] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const [relationName, setRelationName] = useState("");
   const [rollupName, setRollupName] = useState("");
   const [rollupRelId, setRollupRelId] = useState("");
@@ -1442,36 +1446,47 @@ function EditableDatabasePresentation({
               rel.id,
               record.pageId,
             );
-            const linkedRecords = linkedIds
-              .map((id) => display.activeRecords.find((r) => r.pageId === id))
-              .filter((r): r is RecordProjection => !!r);
-            const candidates = display.activeRecords.filter(
-              (r) =>
-                r.pageId !== record.pageId && !linkedIds.includes(r.pageId),
+            const localItems: RelatedItem[] = display.activeRecords.map((r) => ({
+              id: r.pageId,
+              title: ui.recordTitle(r),
+              icon: r.icon,
+              values: r.values,
+            }));
+            const localIdSet = new Set(localItems.map((i) => i.id));
+            const allItems: RelatedItem[] = [
+              ...localItems,
+              ...externalRelatedItems.filter((item) => !localIdSet.has(item.id)),
+            ];
+            const itemById = new Map(allItems.map((item) => [item.id, item]));
+            const linkedItems = linkedIds
+              .map((id) => itemById.get(id))
+              .filter((r): r is RelatedItem => !!r);
+            const candidates = allItems.filter(
+              (r) => r.id !== record.pageId && !linkedIds.includes(r.id),
             );
             return (
               <td key={rel.id} className="r3-relation-cell">
                 <div className="r3-relation-chips">
-                  {linkedRecords.map((target) => (
-                    <span key={target.pageId} className="r3-relation-chip">
+                  {linkedItems.map((target) => (
+                    <span key={target.id} className="r3-relation-chip">
                       <button
                         type="button"
                         className="r3-relation-chip-open"
-                        onClick={() => callbacks.openRecord(target.pageId)}
+                        onClick={() => callbacks.openRecord(target.id)}
                       >
-                        {ui.recordTitle(target)}
+                        {target.title}
                       </button>
                       <button
                         type="button"
                         className="r3-relation-chip-remove"
-                        aria-label={`${ui.recordTitle(target)} の関連付けを解除`}
+                        aria-label={`${target.title} の関連付けを解除`}
                         onClick={() =>
                           updateRelationConfig((prev) =>
                             unlinkRelationRecord(
                               prev,
                               rel.id,
                               record.pageId,
-                              target.pageId,
+                              target.id,
                             ),
                           )
                         }
@@ -1500,8 +1515,8 @@ function EditableDatabasePresentation({
                     >
                       <option value="">＋関連付け</option>
                       {candidates.map((cand) => (
-                        <option key={cand.pageId} value={cand.pageId}>
-                          {ui.recordTitle(cand)}
+                        <option key={cand.id} value={cand.id}>
+                          {cand.title}
                         </option>
                       ))}
                     </select>
@@ -1516,15 +1531,23 @@ function EditableDatabasePresentation({
               ru.relationColumnId,
               record.pageId,
             );
+            const localMap = new Map<string, RelatedItem>(
+              display.activeRecords.map((r) => [
+                r.pageId,
+                {
+                  id: r.pageId,
+                  title: ui.recordTitle(r),
+                  icon: r.icon,
+                  values: r.values,
+                },
+              ]),
+            );
+            for (const ext of externalRelatedItems) {
+              if (!localMap.has(ext.id)) localMap.set(ext.id, ext);
+            }
             const linkedItems: RelatedItem[] = linkedIds
-              .map((id) => display.activeRecords.find((r) => r.pageId === id))
-              .filter((r): r is RecordProjection => !!r)
-              .map((r) => ({
-                id: r.pageId,
-                title: ui.recordTitle(r),
-                icon: r.icon,
-                values: r.values,
-              }));
+              .map((id) => localMap.get(id))
+              .filter((r): r is RelatedItem => !!r);
             return (
               <td key={ru.id} className="r3-rollup-cell">
                 {computeRollupValue(ru, linkedItems)}
@@ -2032,6 +2055,14 @@ function EditableDatabasePresentation({
           onClick={() => setRelationForm((open) => !open)}
         >
           ↗ リレーション
+        </button>
+        <button
+          type="button"
+          aria-pressed={timelineOpen}
+          title="日付プロパティを横軸タイムライン（ガント）で表示"
+          onClick={() => setTimelineOpen((open) => !open)}
+        >
+          タイムライン
         </button>
   </>;
 
@@ -2701,6 +2732,98 @@ function EditableDatabasePresentation({
           </button>
         </div>
       )}
+
+      {timelineOpen && (() => {
+        const tm = buildTimelineModel(visible, display.settings.properties);
+        return (
+          <section className="r3-timeline" aria-label="タイムラインビュー">
+            <div className="r3-timeline-header">
+              <strong>
+                タイムライン
+                {tm.dateProperty ? `（基準日: ${tm.dateProperty.name}）` : ""}
+              </strong>
+              <button
+                type="button"
+                onClick={() => setTimelineOpen(false)}
+              >
+                閉じる
+              </button>
+            </div>
+            {!tm.dateProperty ? (
+              <p className="r3-empty">
+                タイムラインを表示するには日付（date）プロパティを追加してください。
+              </p>
+            ) : (
+              <div className="r3-timeline-scroll">
+                <div
+                  className="r3-timeline-grid"
+                  style={{
+                    gridTemplateColumns: `180px repeat(${tm.days.length}, minmax(34px, 1fr))`,
+                  }}
+                >
+                  <div className="r3-timeline-corner">アイテム</div>
+                  {tm.days.map((day, idx) => (
+                    <div
+                      key={day}
+                      className={
+                        "r3-timeline-day" +
+                        (idx === tm.todayIndex ? " is-today" : "")
+                      }
+                      title={day}
+                    >
+                      {day.slice(5)}
+                    </div>
+                  ))}
+                  {tm.bars.map((bar) => (
+                    <div key={bar.pageId} className="r3-timeline-row-group">
+                      <button
+                        type="button"
+                        className="r3-timeline-label"
+                        onClick={() => callbacks.openRecord(bar.pageId)}
+                      >
+                        {bar.icon} {bar.title}
+                      </button>
+                      <div
+                        className="r3-timeline-track"
+                        style={{
+                          gridColumn: `2 / span ${tm.days.length}`,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="r3-timeline-bar"
+                          style={{
+                            left: `${(bar.dayOffset / Math.max(1, tm.days.length)) * 100}%`,
+                          }}
+                          title={`${bar.title} (${bar.dateStr})`}
+                          onClick={() => callbacks.openRecord(bar.pageId)}
+                        >
+                          {bar.title} ({bar.dateStr.slice(5)})
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {tm.undated.length > 0 && (
+                  <div className="r3-timeline-undated">
+                    <span>日付未設定 ({tm.undated.length}):</span>
+                    {tm.undated.slice(0, 8).map((u) => (
+                      <button
+                        key={u.pageId}
+                        type="button"
+                        className="r3-relation-chip"
+                        onClick={() => callbacks.openRecord(u.pageId)}
+                      >
+                        {ui.recordTitle(u)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       <div
         className="r3-db-scroll"
