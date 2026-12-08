@@ -15,7 +15,7 @@ import { Store } from "../src/persistence/store";
 import { ATTACHMENT_MAX_BYTES } from "../src/shared/assets";
 import { prepareDatabaseCreation } from "../src/shared/database-operation";
 import { preparePropertyOperation, type PropertyChange } from "../src/shared/property-operation";
-import { requestSchema, type FilterValue, type Property } from "../src/shared/types";
+import { emptyDatabase, requestSchema, type FilterValue, type Property } from "../src/shared/types";
 import { buildWorkspaceCheckpoint, validateWorkspaceCheckpoint } from "../src/sync/workspace-checkpoint";
 
 const property = {id: "file", name: "ファイル", type: "attachment"} satisfies Property;
@@ -137,6 +137,8 @@ it("uses strict IPC for metadata and leaves local references out of CSV, includi
   expect(requestSchema.safeParse({type: "attachmentInfo", url, path: "/tmp/file"}).success).toBe(false);
   expect(requestSchema.safeParse({type: "record:patch", pageId: "row", databasePageId: "db", revision: 0,
     patch: {values: {file: [url]}}}).success).toBe(false);
+  const inline = {...emptyDatabase(), properties: [property], rows: [{id: "row", title: "legacy", values: {file: url}}]};
+  expect(requestSchema.safeParse({type: "update", id: "db", revision: 0, patch: {database: inline}}).success).toBe(false);
   const row = {pageId: "row", databasePageId: "db", revision: 0, title: "添付あり", icon: "", values: {file: url}, deletedAt: null};
   const csv = buildDatabaseCsv([property], [row], [{id: "formula", name: "計算", expression: 'prop("file")'}]);
   expect(csv).not.toContain(url);
