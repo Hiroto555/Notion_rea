@@ -46,12 +46,14 @@ export function blockDropPlanner(doc: PMNode) {
     const sources: Location[] = [];
     for (const id of ids) {
       const loc = locations.get(id);
-      if (!loc || !eligible(loc)) return null;
+      if (!loc) return null;
       sources.push(loc);
     }
     sources.sort((a, b) => a.index - b.index);
     const first = sources[0];
     if (
+      !eligible(first) ||
+      !eligible(sources[sources.length - 1]) ||
       sources.some(
         (loc, i) =>
           loc.parent !== first.parent || loc.index !== first.index + i,

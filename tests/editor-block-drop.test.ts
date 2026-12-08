@@ -172,6 +172,36 @@ describe("editor grip drop", () => {
     expect(undoDepth(current)).toBe(0);
   });
 
+  it("carries gripless blocks between the selected sibling endpoints", () => {
+    const inner = list("inner", listItem("child"));
+    const state = init(
+      list(
+        "outer",
+        listItem(
+          "outer-item",
+          paragraph("a"),
+          inner,
+          paragraph("b"),
+          paragraph("c"),
+        ),
+      ),
+    );
+    const tr = blockDropTransaction(state, ["a", "inner", "b"], {
+      id: "c",
+      side: "after",
+    })!;
+    expect(ids(tr.doc.firstChild!.firstChild!)).toEqual([
+      "outer-item-text",
+      "c",
+      "a",
+      "inner",
+      "b",
+    ]);
+    expect(tr.doc.firstChild!.firstChild!.child(3)).toBe(
+      state.doc.firstChild!.firstChild!.child(2),
+    );
+  });
+
   it("rejects descendants, cross-parent groups, table internals and schema-invalid moves", () => {
     const state = init(
       list(
