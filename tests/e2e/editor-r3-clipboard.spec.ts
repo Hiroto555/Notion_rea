@@ -1,5 +1,6 @@
 import { test, expect, saved } from "./next-round-fixture";
 import { editorDoc } from "./drag-observer";
+import { beginRealDrag } from "./real-drag";
 import type { Doc } from "../../src/shared/types";
 
 test("Editor 3 synthetic block cut/paste retains IDs once and reopens", async ({
@@ -244,7 +245,7 @@ test("Editor 3 selects and cuts nested siblings and preserves IDs on paste", asy
   expect(JSON.stringify(await editorDoc(s))).toContain("first-p");
 });
 
-test("Editor 3 preserves plain text boundaries and rejects grouped nested drag", async ({
+test("Editor 3 preserves plain text boundaries and supports authenticated grouped nested drag", async ({
   folio: s,
 }) => {
   await s.window.evaluate(async () => {
@@ -324,7 +325,7 @@ test("Editor 3 preserves plain text boundaries and rejects grouped nested drag",
       '[aria-label="ネストブロック 1.1 を選択"]',
     )!;
     const target = document.querySelector(
-      '[aria-label="ネストブロック 1.3 を選択"]',
+      '.folio-editor [data-folio-block-id="third"]',
     )!;
     const data = new DataTransfer();
     const start = new DragEvent("dragstart", {
@@ -333,20 +334,41 @@ test("Editor 3 preserves plain text boundaries and rejects grouped nested drag",
       dataTransfer: data,
     });
     first.dispatchEvent(start);
-    const supplied = data.getData("application/x-folio-nested-block");
-    data.setData("application/x-folio-nested-block", "first");
+    const supplied = data.getData("application/x-folio-blocks");
+    data.setData("application/x-folio-blocks", "first");
+    const { bottom } = target.getBoundingClientRect();
     target.dispatchEvent(
       new DragEvent("drop", {
         bubbles: true,
         cancelable: true,
         dataTransfer: data,
+        clientY: bottom - 2,
       }),
     );
     return { prevented: start.defaultPrevented, supplied };
   });
-  expect(drag.prevented).toBe(true);
-  expect(drag.supplied).toBe("");
+  expect(drag.prevented).toBe(false);
+  expect(drag.supplied).not.toBe("");
   expect(await editorDoc(s)).toEqual(before);
+  const w = s.window;
+  const target = w.locator('.folio-editor [data-folio-block-id="third"]');
+  const attempt = await beginRealDrag(w, w.getByLabel("ネストブロック 1.1 を選択", { exact: true }));
+  try {
+    const box = await target.boundingBox();
+    if (!box) throw new Error("nested drop target not visible");
+    const position = { x: 45, y: Math.floor(box.height * 0.8) };
+    await target.hover({ position });
+    await target.hover({ position });
+    await expect(w.locator(".block-drop-line")).toBeVisible();
+    await w.mouse.up();
+    const content = before.content[0].content;
+    await expect.poll(async () => (await editorDoc(s)).content[0].content)
+      .toEqual([content[2], content[0], content[1]]);
+    await expect(w.locator(".block-drop-line")).toHaveCount(0);
+    await saved(s);
+  } finally {
+    await attempt.cleanup();
+  }
 });
 
 test("Editor 3 does not cut when either fallback clipboard format fails silently", async ({

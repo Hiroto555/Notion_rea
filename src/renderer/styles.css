@@ -1365,6 +1365,15 @@ kbd {
 .block-end-drop {
   height: 22px;
 }
+.block-drop-line {
+  position: absolute;
+  height: 2px;
+  transform: translateY(-50%);
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 3;
+}
 .slash-menu {
   position: absolute;
   width: 300px;
