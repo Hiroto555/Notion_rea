@@ -1013,7 +1013,8 @@
 }
 
 .r3-relation-select {
-  height: 22px;
+  min-height: 22px;
+  padding: 2px 5px;
   font-size: 11px;
   border-radius: 5px;
   border: 1px dashed var(--border);

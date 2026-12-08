@@ -324,34 +324,6 @@ export function App({
     },
     [],
   );
-  const handleSaveAndSyncBlock = useCallback(
-    (input: { id?: string; name: string; content: string }) => {
-      let savedBlock: SyncedBlock | null = null;
-      setSyncedBlocks((prev) => {
-        const res = upsertSyncedBlock(prev, input);
-        savedBlock = res.saved;
-        saveSyncedBlocks(res.blocks);
-        return res.blocks;
-      });
-      if (!savedBlock) return;
-      const target = savedBlock as SyncedBlock;
-      let syncedCount = 0;
-      for (const p of pages) {
-        if (p.deletedAt || p.kind !== "page" || p.documentError) continue;
-        const res = propagateSyncedBlockToDoc(p.doc, target);
-        if (res.updated) {
-          syncedCount++;
-          update(p.id, { doc: res.doc });
-        }
-      }
-      setNotice(
-        syncedCount > 0
-          ? `同期ブロック「${target.name}」を ${syncedCount} ページへ反映しました`
-          : `同期ブロック「${target.name}」を保存しました`,
-      );
-    },
-    [pages],
-  );
   const handleDeleteSyncedBlock = useCallback((id: string) => {
     setSyncedBlocks((prev) => {
       const next = deleteSyncedBlock(prev, id);
@@ -570,6 +542,7 @@ export function App({
   }
   const pageRef = useRef<Page[]>([]),
     recordIdsRef = useRef<Set<string>>(new Set()),
+    snapshotRecords = useRef(new Map<string, RecordProjection>()),
     // Record Editors retain the revision of the document they installed.
     // A refresh must never silently pair an older Editor doc with a newer rev.
     recordWriteRevisions = useRef(new Map<string, number>()),
@@ -828,6 +801,7 @@ export function App({
       }
       return installed ? { ...page, doc: installed.page.doc, title: installed.page.title, revision: installed.page.revision } : page;
     }));
+    if (state.records) snapshotRecords.current = new Map(state.records.map(record => [record.pageId, record]));
     // A stale/partial subsequent load must never reclassify a known record as
     // an ordinary editable Page within this App session.
     recordIdsRef.current = new Set([
@@ -1778,6 +1752,37 @@ export function App({
       !editor.current.isDestroyed
       ? editor.current
       : null;
+  }
+  function handleSaveAndSyncBlock(input: { id?: string; name: string; content: string }) {
+    if (composition.current) return;
+    const { blocks, saved } = upsertSyncedBlock(syncedBlocks, input);
+    saveSyncedBlocks(blocks);
+    setSyncedBlocks(blocks);
+    let count = 0;
+    if (input.id) {
+      const activeEditor = currentEditor();
+      for (const p of pageRef.current) {
+        if (p.deletedAt || p.kind !== "page" || p.documentError || recordIdsRef.current.has(p.id) ||
+            lockedPageIds.has(p.id) || restoring.current.has(p.id)) continue;
+        if (activeEditor && editorId.current === p.id) {
+          // Dispatch into the installed editor so subsequent keystrokes use the new content.
+          const tr = activeEditor.state.tr;
+          activeEditor.state.doc.descendants((node, pos) => {
+            if (node.type.name !== "callout") return;
+            const next = propagateSyncedBlockToDoc(node.toJSON() as Doc, saved);
+            if (!next.updated) return;
+            const start = tr.mapping.map(pos);
+            tr.replaceWith(start, start + node.nodeSize, activeEditor.schema.nodeFromJSON(next.doc));
+            return false;
+          });
+          if (tr.docChanged) { activeEditor.view.dispatch(tr); count++; }
+        } else {
+          const next = propagateSyncedBlockToDoc(p.doc, saved);
+          if (next.updated) { update(p.id, { doc: next.doc }); count++; }
+        }
+      }
+    }
+    setNotice(count ? `同期ブロック「${saved.name}」を ${count} ページへ反映しました` : `同期ブロック「${saved.name}」を保存しました`);
   }
   function openLink() {
     const e = currentEditor();
@@ -3555,6 +3560,12 @@ export function App({
                     <LiveRecordDatabase
                       key={page.id + ":" + databaseEpoch}
                       pages={pagesById}
+                      snapshotRecords={snapshotRecords.current}
+                      registeredDatabaseIds={registeredDatabaseIds}
+                      onOpenRelatedItem={id => {
+                        if (recordIds.has(id)) void openRecord(id);
+                        else select(id);
+                      }}
                       lifecycle={recordActions(page.id)}
                       databasePageId={page.id}
                       workspace={appApi.workspace}

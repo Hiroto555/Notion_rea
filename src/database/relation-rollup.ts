@@ -18,11 +18,13 @@ export interface RollupColumnDef {
   name: string;
   relationColumnId: string;
   propertyKey: string;
+  propertyDatabaseId?: string;
   aggregation: RollupAggregation;
 }
 
 export interface RelatedItem {
   id: string;
+  databasePageId?: string;
   title: string;
   icon?: string;
   values?: Readonly<Record<string, string | number | boolean>>;
@@ -125,11 +127,12 @@ export function computeRollupValue(
   if (rollup.aggregation === "count") {
     return String(linkedItems.length);
   }
-  if (linkedItems.length === 0) {
+  const items = rollup.propertyDatabaseId ? linkedItems.filter(item => item.databasePageId === rollup.propertyDatabaseId) : linkedItems;
+  if (items.length === 0) {
     return rollup.aggregation === "percent_checked" ? "0%" : "—";
   }
 
-  const rawValues = linkedItems
+  const rawValues = items
     .map((item) => extractItemValue(item, rollup.propertyKey))
     .filter((v): v is string | number | boolean => v !== undefined && v !== "");
 
@@ -139,11 +142,11 @@ export function computeRollupValue(
     case "count_unique":
       return String(new Set(rawValues.map((v) => String(v))).size);
     case "percent_checked": {
-      const checked = linkedItems.filter((item) => {
+      const checked = items.filter((item) => {
         const v = extractItemValue(item, rollup.propertyKey);
         return v === true || v === "true" || v === 1;
       }).length;
-      return `${Math.round((checked / linkedItems.length) * 100)}%`;
+      return `${Math.round((checked / items.length) * 100)}%`;
     }
     case "sum":
     case "avg":
