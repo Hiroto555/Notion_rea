@@ -33,6 +33,41 @@ export function prunePageTabs(
   return tabs.filter((id) => liveIds.has(id));
 }
 
+export function reorderPageTabs(
+  tabs: readonly string[],
+  sourceId: string,
+  targetId: string,
+): string[] {
+  if (sourceId === targetId) return [...tabs];
+  const from = tabs.indexOf(sourceId);
+  const to = tabs.indexOf(targetId);
+  if (from < 0 || to < 0) return [...tabs];
+  const next = [...tabs];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
+export function adjacentPageTab(
+  tabs: readonly string[],
+  activeId: string,
+  delta: -1 | 1,
+): string | null {
+  if (tabs.length <= 1) return null;
+  const idx = tabs.indexOf(activeId);
+  if (idx < 0) return tabs[0] ?? null;
+  const nextIdx = (idx + delta + tabs.length) % tabs.length;
+  return tabs[nextIdx] ?? null;
+}
+
+export function tabAtIndex(
+  tabs: readonly string[],
+  oneBasedIndex: number,
+): string | null {
+  if (oneBasedIndex < 1 || oneBasedIndex > tabs.length) return null;
+  return tabs[oneBasedIndex - 1] ?? null;
+}
+
 export function loadOpenTabs(): string[] {
   if (typeof window === "undefined" || !window.localStorage) return [];
   try {

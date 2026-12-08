@@ -71,6 +71,18 @@ import {
   toggleSelectAllRows,
   toggleSelectedRow,
 } from "./quick-filters";
+import {
+  ROLLUP_AGGREGATION_LABELS,
+  computeRollupValue,
+  getLinkedIds,
+  linkRelationRecord,
+  loadRelationConfig,
+  saveRelationConfig,
+  unlinkRelationRecord,
+  type DatabaseRelationConfig,
+  type RelatedItem,
+  type RollupAggregation,
+} from "./relation-rollup";
 import { FilterBuilder } from "./FilterBuilder";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
@@ -715,6 +727,25 @@ function EditableDatabasePresentation({
   const [formulaForm, setFormulaForm] = useState(false);
   const [formulaName, setFormulaName] = useState("");
   const [formulaExpr, setFormulaExpr] = useState("");
+  const [relationConfig, setRelationConfig] = useState<DatabaseRelationConfig>(() =>
+    loadRelationConfig(databaseId),
+  );
+  const [relationForm, setRelationForm] = useState(false);
+  const [relationName, setRelationName] = useState("");
+  const [rollupName, setRollupName] = useState("");
+  const [rollupRelId, setRollupRelId] = useState("");
+  const [rollupPropKey, setRollupPropKey] = useState("title");
+  const [rollupAgg, setRollupAgg] = useState<RollupAggregation>("count");
+  const updateRelationConfig = useCallback(
+    (updater: (prev: DatabaseRelationConfig) => DatabaseRelationConfig) => {
+      setRelationConfig((prev) => {
+        const next = updater(prev);
+        saveRelationConfig(databaseId, next);
+        return next;
+      });
+    },
+    [databaseId],
+  );
   const [importingCsv, setImportingCsv] = useState(false);
   const csvInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1310,6 +1341,48 @@ function EditableDatabasePresentation({
                 </button>
               </th>
             ))}
+            {relationConfig.relations.map((rel) => (
+              <th scope="col" key={rel.id} className="r3-relation-th">
+                <span className="r3-relation-badge">↗</span> {rel.name}
+                <button
+                  type="button"
+                  className="r3-formula-remove"
+                  aria-label={`リレーション列 ${rel.name} を削除`}
+                  onClick={() =>
+                    updateRelationConfig((prev) => ({
+                      ...prev,
+                      relations: prev.relations.filter((r) => r.id !== rel.id),
+                      rollups: prev.rollups.filter((ru) => ru.relationColumnId !== rel.id),
+                    }))
+                  }
+                >
+                  ×
+                </button>
+              </th>
+            ))}
+            {relationConfig.rollups.map((ru) => (
+              <th
+                scope="col"
+                key={ru.id}
+                className="r3-rollup-th"
+                title={`ロールアップ: ${ROLLUP_AGGREGATION_LABELS[ru.aggregation]}`}
+              >
+                <span className="r3-rollup-badge">Σ</span> {ru.name}
+                <button
+                  type="button"
+                  className="r3-formula-remove"
+                  aria-label={`ロールアップ列 ${ru.name} を削除`}
+                  onClick={() =>
+                    updateRelationConfig((prev) => ({
+                      ...prev,
+                      rollups: prev.rollups.filter((item) => item.id !== ru.id),
+                    }))
+                  }
+                >
+                  ×
+                </button>
+              </th>
+            ))}
             <th scope="col" aria-label="操作" />
           </tr>
         </thead>
@@ -1397,6 +1470,86 @@ function EditableDatabasePresentation({
                   </td>
                 );
               })}
+              {relationConfig.relations.map((rel) => {
+                const linkedIds = getLinkedIds(relationConfig.links, rel.id, record.pageId);
+                const linkedRecords = linkedIds
+                  .map((id) => display.activeRecords.find((r) => r.pageId === id))
+                  .filter((r): r is RecordProjection => !!r);
+                const candidates = display.activeRecords.filter(
+                  (r) => r.pageId !== record.pageId && !linkedIds.includes(r.pageId),
+                );
+                return (
+                  <td key={rel.id} className="r3-relation-cell">
+                    <div className="r3-relation-chips">
+                      {linkedRecords.map((target) => (
+                        <span key={target.pageId} className="r3-relation-chip">
+                          <button
+                            type="button"
+                            className="r3-relation-chip-open"
+                            onClick={() => callbacks.openRecord(target.pageId)}
+                          >
+                            {ui.recordTitle(target)}
+                          </button>
+                          <button
+                            type="button"
+                            className="r3-relation-chip-remove"
+                            aria-label={`${ui.recordTitle(target)} の関連付けを解除`}
+                            onClick={() =>
+                              updateRelationConfig((prev) =>
+                                unlinkRelationRecord(prev, rel.id, record.pageId, target.pageId),
+                              )
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      {candidates.length > 0 && (
+                        <select
+                          aria-label={`${rel.name} に関連レコードを追加`}
+                          className="r3-relation-select"
+                          value=""
+                          onChange={(event) => {
+                            const targetId = event.target.value;
+                            if (!targetId) return;
+                            updateRelationConfig((prev) =>
+                              linkRelationRecord(prev, rel.id, record.pageId, targetId),
+                            );
+                          }}
+                        >
+                          <option value="">＋関連付け</option>
+                          {candidates.map((cand) => (
+                            <option key={cand.pageId} value={cand.pageId}>
+                              {ui.recordTitle(cand)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  </td>
+                );
+              })}
+              {relationConfig.rollups.map((ru) => {
+                const linkedIds = getLinkedIds(
+                  relationConfig.links,
+                  ru.relationColumnId,
+                  record.pageId,
+                );
+                const linkedItems: RelatedItem[] = linkedIds
+                  .map((id) => display.activeRecords.find((r) => r.pageId === id))
+                  .filter((r): r is RecordProjection => !!r)
+                  .map((r) => ({
+                    id: r.pageId,
+                    title: ui.recordTitle(r),
+                    icon: r.icon,
+                    values: r.values,
+                  }));
+                return (
+                  <td key={ru.id} className="r3-rollup-cell">
+                    {computeRollupValue(ru, linkedItems)}
+                  </td>
+                );
+              })}
               <td className="r3-row-actions">
                 <button
                   type="button"
@@ -1470,6 +1623,16 @@ function EditableDatabasePresentation({
               {formulaColumns.map((fc) => (
                 <td key={fc.id} className="r3-formula-footer">
                   fx
+                </td>
+              ))}
+              {relationConfig.relations.map((rel) => (
+                <td key={rel.id} className="r3-formula-footer">
+                  ↗
+                </td>
+              ))}
+              {relationConfig.rollups.map((ru) => (
+                <td key={ru.id} className="r3-formula-footer">
+                  Σ
                 </td>
               ))}
               <td />
@@ -1920,6 +2083,13 @@ function EditableDatabasePresentation({
         >
           fx 計算列
         </button>
+        <button
+          type="button"
+          title="レコード同士の関連付け（リレーション）と集計（ロールアップ）列を追加"
+          onClick={() => setRelationForm((open) => !open)}
+        >
+          ↗ リレーション
+        </button>
         <button type="button" onClick={() => setPropertyForm((open) => !open)}>
           ＋ プロパティ
         </button>
@@ -2228,6 +2398,112 @@ function EditableDatabasePresentation({
             キャンセル
           </button>
         </form>
+      )}
+      {relationForm && (
+        <div className="r3-relation-panel" role="region" aria-label="リレーション・ロールアップ設定">
+          <form
+            className="r3-property-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = relationName.trim();
+              if (!name) return;
+              const id = "rel_" + newId();
+              updateRelationConfig((prev) => ({
+                ...prev,
+                relations: [...prev.relations, { id, name }],
+              }));
+              setRelationName("");
+              if (!rollupRelId) setRollupRelId(id);
+              setNotice(`リレーション列「${name}」を追加しました`);
+            }}
+          >
+            <input
+              aria-label="リレーション列名"
+              placeholder="リレーション列名（例: 関連タスク）"
+              value={relationName}
+              onChange={(event) => setRelationName(event.target.value)}
+              required
+            />
+            <button type="submit" className="r3-primary">
+              ↗ リレーション追加
+            </button>
+          </form>
+          {relationConfig.relations.length > 0 && (
+            <form
+              className="r3-property-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const name = rollupName.trim();
+                const relId = rollupRelId || relationConfig.relations[0]?.id;
+                if (!name || !relId) return;
+                updateRelationConfig((prev) => ({
+                  ...prev,
+                  rollups: [
+                    ...prev.rollups,
+                    {
+                      id: "ru_" + newId(),
+                      name,
+                      relationColumnId: relId,
+                      propertyKey: rollupPropKey,
+                      aggregation: rollupAgg,
+                    },
+                  ],
+                }));
+                setRollupName("");
+                setNotice(`ロールアップ列「${name}」を追加しました`);
+              }}
+            >
+              <input
+                aria-label="ロールアップ列名"
+                placeholder="ロールアップ列名（例: 関連合計）"
+                value={rollupName}
+                onChange={(event) => setRollupName(event.target.value)}
+                required
+              />
+              <select
+                aria-label="対象リレーション"
+                value={rollupRelId || relationConfig.relations[0]?.id || ""}
+                onChange={(event) => setRollupRelId(event.target.value)}
+              >
+                {relationConfig.relations.map((rel) => (
+                  <option key={rel.id} value={rel.id}>
+                    {rel.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="集計対象プロパティ"
+                value={rollupPropKey}
+                onChange={(event) => setRollupPropKey(event.target.value)}
+              >
+                <option value="title">名前</option>
+                {display.settings.properties.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="集計方法"
+                value={rollupAgg}
+                onChange={(event) =>
+                  setRollupAgg(event.target.value as RollupAggregation)
+                }
+              >
+                {(
+                  Object.keys(ROLLUP_AGGREGATION_LABELS) as RollupAggregation[]
+                ).map((agg) => (
+                  <option key={agg} value={agg}>
+                    {ROLLUP_AGGREGATION_LABELS[agg]}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" className="r3-primary">
+                Σ ロールアップ追加
+              </button>
+            </form>
+          )}
+        </div>
       )}
       {formulaForm && (
         <form
