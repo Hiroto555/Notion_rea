@@ -375,12 +375,14 @@ describe("direct DOM hit resolution", () => {
     el: FakeEl,
     index: ReadonlyMap<Element, string>,
     live: ReadonlySet<string>,
+    accepts?: (id: string) => boolean,
   ) =>
     resolveElementHit({
       hit: asElement(el),
       root: asElement(root),
       index,
       live,
+      accepts,
     });
 
   it("resolves the innermost indexed element, including adjacent atoms and NodeView descendants", () => {
@@ -421,6 +423,20 @@ describe("direct DOM hit resolution", () => {
     expect(hit(secondP, index, live)).toBe("a2");
     // Table cell internals fall through to the top-level table handle.
     expect(hit(cellP, index, live)).toBe("table");
+  });
+
+  it("climbs a sublist item to an enclosing sibling accepted for a group drop", () => {
+    const sibling = new FakeEl(body);
+    const innerItem = new FakeEl(new FakeEl(sibling));
+    const innerText = new FakeEl(innerItem);
+    const index = new Map([
+      [asElement(sibling), "sibling"],
+      [asElement(innerItem), "inner"],
+    ]);
+    const live = new Set(index.values());
+    expect(hit(innerText, index, live)).toBe("inner");
+    expect(hit(innerText, index, live, (id) => id === "sibling")).toBe("sibling");
+    expect(hit(innerText, index, live, () => false)).toBeNull();
   });
 
   it("prefers own live grips and clears stale, foreign and empty hits", () => {

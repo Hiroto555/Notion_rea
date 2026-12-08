@@ -255,10 +255,13 @@ test("Editor 3 preserves plain text boundaries and supports authenticated groupe
       kind: "page",
       title: "Nested drag guard",
     });
-    const item = (id: string, content: Doc[]): Doc => ({
+    const item = (id: string, content: Doc[], ...children: Doc[]): Doc => ({
       type: "listItem",
       attrs: { id },
-      content: [{ type: "paragraph", attrs: { id: id + "-p" }, content }],
+      content: [
+        { type: "paragraph", attrs: { id: id + "-p" }, content },
+        ...children,
+      ],
     });
     const doc = {
       type: "doc",
@@ -273,7 +276,11 @@ test("Editor 3 preserves plain text boundaries and supports authenticated groupe
               { type: "text", text: "Next" },
             ]),
             item("second", [{ type: "text", text: "Beta" }]),
-            item("third", [{ type: "text", text: "Gamma" }]),
+            item("third", [{ type: "text", text: "Gamma" }], {
+              type: "bulletList",
+              attrs: { id: "third-list" },
+              content: [item("third-child", [{ type: "text", text: "Delta" }])],
+            }),
           ],
         },
         { type: "paragraph", attrs: { id: "tail" } },
@@ -309,7 +316,7 @@ test("Editor 3 preserves plain text boundaries and supports authenticated groupe
       );
     return data.getData("text/plain");
   });
-  expect(plain).toBe("Alpha\nNext\nBeta\nGamma");
+  expect(plain).toBe("Alpha\nNext\nBeta\nGamma\nDelta");
   await s.window
     .getByRole("button", { name: "ネストブロック 1.1 を選択", exact: true })
     .click();
@@ -351,8 +358,11 @@ test("Editor 3 preserves plain text boundaries and supports authenticated groupe
   expect(drag.supplied).not.toBe("");
   expect(await editorDoc(s)).toEqual(before);
   const w = s.window;
-  const target = w.locator('.folio-editor [data-folio-block-id="third"]');
-  const attempt = await beginRealDrag(w, w.getByLabel("ネストブロック 1.1 を選択", { exact: true }));
+  const target = w.locator('.folio-editor [data-folio-block-id="third-child"]');
+  const attempt = await beginRealDrag(
+    w,
+    w.getByLabel("ネストブロック 1.1 を選択", { exact: true }),
+  );
   try {
     const box = await target.boundingBox();
     if (!box) throw new Error("nested drop target not visible");

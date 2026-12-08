@@ -27,7 +27,7 @@ import {
   useState,
   type ClipboardEvent as ReactClipboardEvent,
 } from "react";
-import { DOMSerializer, Fragment } from "@tiptap/pm/model";
+import { DOMSerializer, Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { validDocument } from "../shared/validation";
 import { fileFits } from "../shared/limits";
 import { copyText } from "./copy-text";
@@ -810,8 +810,11 @@ export function Editor({
     // id. Rebuilt per layout; no document positions or sibling guesses.
     const hitIndex = new Map<Element, string>();
     const liveIds = new Set<string>();
-    const dropBlocks = new Map<string, { element: HTMLElement; nested: boolean }>();
-    readDropHit.current = (hit, y, nested) => {
+    const dropBlocks = new Map<
+      string,
+      { element: HTMLElement; parent: PMNode }
+    >();
+    readDropHit.current = (hit, y, nested, ids) => {
       const container = host.current;
       if (!container?.contains(hit)) return null;
       const base = container.getBoundingClientRect();
@@ -824,23 +827,49 @@ export function Editor({
         };
       };
       const end = hit.closest(".block-end-drop");
-      if (end && !nested) return { target: { side: "end" }, line: lineAt(end, "before") };
+      if (end && !nested)
+        return { target: { side: "end" }, line: lineAt(end, "before") };
       const grip = hit.closest(".block-handle");
+      const sameLevel = (parent: PMNode) =>
+        (parent.type.name !== "doc") === nested;
       if (grip) {
         const id = grip.getAttribute("data-block-id");
         const block = id ? dropBlocks.get(id) : null;
-        if (!id || !block || block.nested !== nested || !container.contains(block.element)) return null;
-        return { target: { id, side: "before" }, line: lineAt(block.element, "before") };
+        if (
+          !id ||
+          !block ||
+          !sameLevel(block.parent) ||
+          !container.contains(block.element)
+        )
+          return null;
+        return {
+          target: { id, side: "before" },
+          line: lineAt(block.element, "before"),
+        };
       }
-      if (!editor.view.dom.contains(hit)) return null;
-      for (let el: Element | null = hit; el && el !== container; el = el.parentElement) {
-        const id = hitIndex.get(el);
-        if (!id || dropBlocks.get(id)?.nested !== nested) continue;
-        const { top, bottom } = el.getBoundingClientRect();
-        const side = blockDropSide(y, top, bottom);
-        return { target: { id, side }, line: lineAt(el, side) };
-      }
-      return null;
+      // A nested range can land only beside its own siblings. Descendants
+      // under the pointer must not hide an enclosing sibling.
+      const grouped = nested && ids.length > 1;
+      const sourceParent = grouped ? dropBlocks.get(ids[0])?.parent : null;
+      const id = resolveElementHit({
+        hit,
+        root: editor.view.dom,
+        index: hitIndex,
+        live: liveIds,
+        accepts: (candidate) => {
+          const block = dropBlocks.get(candidate);
+          return (
+            !!block &&
+            sameLevel(block.parent) &&
+            (!grouped || block.parent === sourceParent)
+          );
+        },
+      });
+      const el = id && dropBlocks.get(id)?.element;
+      if (!id || !el) return null;
+      const { top, bottom } = el.getBoundingClientRect();
+      const side = blockDropSide(y, top, bottom);
+      return { target: { id, side }, line: lineAt(el, side) };
     };
     const resolveHit = (hit: EventTarget | null): string | null =>
       resolveElementHit({
@@ -894,7 +923,10 @@ export function Editor({
         if (el instanceof HTMLElement && typeof node.attrs.id === "string") {
           hitIndex.set(el, node.attrs.id);
           liveIds.add(node.attrs.id);
-          dropBlocks.set(node.attrs.id, { element: el, nested: false });
+          dropBlocks.set(node.attrs.id, {
+            element: el,
+            parent: editor.state.doc,
+          });
           result.push({
             id: node.attrs.id,
             top: el.getBoundingClientRect().top - base.top,
@@ -911,7 +943,7 @@ export function Editor({
         path: number[];
       }[] = [];
       editor.state.doc.descendants((node, pos, parent, index) => {
-        if (parent?.type.name === "doc" || !node.attrs.id) return;
+        if (!parent || parent.type.name === "doc" || !node.attrs.id) return;
         if (!nestedHandleEligible(node, parent, index)) return;
         const el = editor.view.nodeDOM(pos);
         if (!(el instanceof HTMLElement)) return;
@@ -919,7 +951,7 @@ export function Editor({
         if (!rect.width || !rect.height) return;
         hitIndex.set(el, node.attrs.id);
         liveIds.add(node.attrs.id);
-        dropBlocks.set(node.attrs.id, { element: el, nested: true });
+        dropBlocks.set(node.attrs.id, { element: el, parent });
         const $pos = editor.state.doc.resolve(pos);
         const path = Array.from({ length: $pos.depth + 1 }, (_, depth) =>
           $pos.index(depth),

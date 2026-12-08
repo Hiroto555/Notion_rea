@@ -20,6 +20,7 @@ export type ReadBlockDropHit = (
   element: Element,
   y: number,
   nested: boolean,
+  ids: readonly string[],
 ) => { target: BlockDropTarget; line: Line } | null;
 type DragSession = {
   token: string;
@@ -79,7 +80,7 @@ export function useBlockDrag({
   function preview(session: DragSession, element: Element | null, y: number) {
     const hit =
       canEdit() && element
-        ? readHit.current?.(element, y, session.nested)
+        ? readHit.current?.(element, y, session.nested, session.ids)
         : null;
     const doc = editor?.state.doc;
     let next: Line | null = null;
@@ -266,6 +267,7 @@ export function useBlockDrag({
         event.target,
         event.clientY,
         session.nested,
+        session.ids,
       );
       const tr =
         hit && blockDropTransaction(editor.state, session.ids, hit.target);
