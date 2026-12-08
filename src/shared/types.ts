@@ -37,6 +37,8 @@ export type RecordRow = {
 export type RecordProjection = Readonly<{
   pageId: string;
   databasePageId: string;
+  /** Absent in older operation receipts; equivalent to a top-level record. */
+  parentRecordId?: string | null;
   revision: number;
   title: string;
   icon: string;
@@ -59,6 +61,7 @@ export type DatabaseCallbacks = {
   createRecord: (input: {
     title: string;
     values: Record<string, FilterValue>;
+    parent?: { pageId: string; revision: number };
   }) => Promise<RecordProjection>;
   patchRecord: (
     pageId: string,
@@ -109,6 +112,13 @@ export type RecordRequest =
       databasePageId: string;
       revision: number;
       patch: RecordPatch;
+    }
+  | {
+      type: "record:reparent";
+      pageId: string;
+      databasePageId: string;
+      revision: number;
+      parentRecordId: string | null;
     }
   | {
       type: "record:trash" | "record:restore" | "record:duplicate";
@@ -340,6 +350,7 @@ export const databaseOperationSchema = z.object({
       title: z.string().max(500), settings: databaseSettingsSchema}).strict(),
     z.object({kind: z.literal("createRecord"), databasePageId: z.string().min(1).max(500),
       revision: z.number().int().nonnegative().safe(), title: z.string().max(500),
+      parent: z.object({pageId: z.string().min(1).max(500), revision: z.number().int().nonnegative().safe()}).strict().optional(),
       values: recordValuePatchSchema.refine((values) => Object.values(values).every((value) => value !== null), "Null initial value")}).strict(),
     z.object({kind: z.literal("updateDatabase"), databasePageId: z.string().min(1).max(500),
       revision: z.number().int().nonnegative().safe().max(Number.MAX_SAFE_INTEGER - 1),
@@ -531,6 +542,13 @@ export const requestSchema = z.discriminatedUnion("type", [
         .strict(),
     })
     .strict(),
+  z.object({
+    type: z.literal("record:reparent"),
+    pageId: z.string().min(1).max(500),
+    databasePageId: z.string().min(1).max(500),
+    revision: z.number().int().nonnegative().safe(),
+    parentRecordId: z.string().min(1).max(500).nullable(),
+  }).strict(),
   z.object({
     type: z.literal("create"),
     parentId: z.string().nullable(),

@@ -1,4 +1,5 @@
 import type { Store } from "./store";
+import { recordParentColumn } from "./record-version";
 
 export function purgeTrash(store: Store, id?: string, expected?: {id: string; revision: number}[]): string[] {
   return store.transaction(() => {
@@ -59,7 +60,20 @@ export function purgeTrash(store: Store, id?: string, expected?: {id: string; re
     if (has("record_database_trash_members")) store.db.prepare(`DELETE FROM record_database_trash_members WHERE page_id IN ${selection}`).run(ids);
     if (has("record_database_trash_batches")) store.db.prepare(`DELETE FROM record_database_trash_batches WHERE database_page_id IN ${selection}`).run(ids);
     if (has("legacy_database_archive")) store.db.prepare(`DELETE FROM legacy_database_archive WHERE database_page_id IN ${selection}`).run(ids);
-    if (has("record_memberships")) store.db.prepare(`DELETE FROM record_memberships WHERE page_id IN ${selection}`).run(ids);
+    if (has("record_memberships")) {
+      if (recordParentColumn(store.db) !== "NULL") {
+        const children = store.db.prepare(`SELECT page_id FROM record_memberships
+          WHERE parent_record_id IN ${selection} AND page_id NOT IN ${selection}`).all(ids, ids);
+        for (const {page_id} of children) {
+          const page = store.get(String(page_id));
+          if (page.documentError || !Number.isSafeInteger(page.revision + 1))
+            throw new Error("子レコードの状態を確認できないため、完全削除を中止しました。");
+          store.write({ ...page, revision: page.revision + 1, updatedAt: Date.now() });
+        }
+        store.db.prepare(`UPDATE record_memberships SET parent_record_id=NULL WHERE parent_record_id IN ${selection}`).run(ids);
+      }
+      store.db.prepare(`DELETE FROM record_memberships WHERE page_id IN ${selection}`).run(ids);
+    }
     if (has("record_databases")) store.db.prepare(`DELETE FROM record_databases WHERE database_page_id IN ${selection}`).run(ids);
     store.db.prepare(`DELETE FROM pages WHERE id IN ${selection}`).run(ids);
     return [...targets];

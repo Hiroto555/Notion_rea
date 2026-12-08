@@ -61,6 +61,7 @@ function validApplied(operation: DatabaseOperation, result: DatabaseOperationRes
     return !!record && record.pageId === page.id && page.kind === "page" && page.database === null &&
       sameSettingsValue(page.doc, blankDoc()) && page.revision === 0 && record.revision === 0 && record.title === command.title && page.title === command.title &&
       record.databasePageId === command.databasePageId && database.revision === command.revision &&
+      (record.parentRecordId ?? null) === (command.parent?.pageId ?? null) &&
       sameSettingsValue(record.values, command.values) &&
       database.records.every((row) => row.databasePageId === command.databasePageId) &&
       database.records.some((row) => sameSettingsValue(row, record));

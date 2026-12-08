@@ -12,7 +12,7 @@ export type EditSessionRecovery = {sessionId: string; base: Page; record?: Recor
   intents: RecoveryEditIntent[]; operation?: SaveOperation};
 export type RecoveryDatabaseIntent = {seq: number} & (
   {kind: "page"; patch: RecordPagePatch} | {kind: "settings"; intent: SettingsIntent} |
-  {kind: "createRecord"; title: string; values: Record<string, FilterValue>});
+  {kind: "createRecord"; title: string; values: Record<string, FilterValue>; parent?: {pageId: string; revision: number}});
 export type DatabaseSessionRecovery = {sessionId: string; base: Page; projection: DatabaseProjection; seq: number;
   intents: RecoveryDatabaseIntent[]; operation?: DatabaseOperation};
 export type CrashRecoverySnapshot = {schemaVersion: 1; pages: EditSessionRecovery[]; records: EditSessionRecovery[];
@@ -129,10 +129,11 @@ export function validateDatabaseRecovery(input: unknown): DatabaseSessionRecover
   if (canonicalOperation(baseSettings) !== canonicalOperation(entry.projection.settings)) throw new Error("Recovery owner settings differ");
   ordered(entry.intents, entry.seq); let settings = entry.projection.settings;
   for (const intent of entry.intents) {
-    const command = intent.kind === "createRecord" ? {kind: intent.kind, databasePageId: entry.base.id, revision: entry.base.revision, title: intent.title, values: intent.values} :
+    const command = intent.kind === "createRecord" ? {kind: intent.kind, databasePageId: entry.base.id, revision: entry.base.revision, title: intent.title, values: intent.values,
+      ...(intent.parent ? {parent: intent.parent} : {})} :
       {kind: "updateDatabase", databasePageId: entry.base.id, revision: entry.base.revision, patch: intent.kind === "page" ? intent.patch : {},
         settings: intent.kind === "settings" ? applySettingsIntent(settings, intent.intent) : settings};
-    const expectedKeys = intent.kind === "createRecord" ? ["kind", "seq", "title", "values"] : intent.kind === "page" ? ["kind", "patch", "seq"] : intent.kind === "settings" ? ["intent", "kind", "seq"] : [];
+    const expectedKeys = intent.kind === "createRecord" ? ["kind", ...(intent.parent ? ["parent"] : []), "seq", "title", "values"] : intent.kind === "page" ? ["kind", "patch", "seq"] : intent.kind === "settings" ? ["intent", "kind", "seq"] : [];
     if (Object.keys(intent).sort().join() !== expectedKeys.join()) throw new Error("Invalid recovery database intent");
     databaseOperationSchema.parse({operationId: "validate", sessionId: entry.sessionId, seq: intent.seq, command});
     if (intent === entry.intents[0] && entry.operation && canonicalOperation(command) !== canonicalOperation(entry.operation.command)) throw new Error("Recovery database request differs from first intent");

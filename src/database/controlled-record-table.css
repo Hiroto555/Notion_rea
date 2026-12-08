@@ -67,3 +67,35 @@
 .r4-record-table input[aria-invalid="true"] {
   border-color: var(--warning);
 }
+
+.r3-record-tree-title,
+.r3-record-tree-prefix {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.r3-record-tree-prefix {
+  flex-shrink: 0;
+}
+.r3-record-tree-prefix button {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+}
+.r3-record-context {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.r4-record-table .r4-record-status:has(.r3-record-parent-controls) {
+  flex-wrap: wrap;
+  max-width: none;
+}
+.r3-record-parent-controls {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.r3-record-parent-controls select {
+  max-width: 12em;
+}
