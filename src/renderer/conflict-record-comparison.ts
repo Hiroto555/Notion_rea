@@ -12,6 +12,10 @@ export type ConflictRecordSide = {
   valuesTruncated: boolean;
 };
 
+export function conflictRecordParentText(row: ConflictRecordSide): string {
+  return `親レコード: ${row.parentRecordId ?? "なし"}`;
+}
+
 export type ConflictRecordDifference = {
   pageId: string;
   change: ConflictRecordChange;

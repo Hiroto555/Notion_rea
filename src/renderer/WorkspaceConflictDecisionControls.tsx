@@ -7,7 +7,7 @@ import {
   emptyConflictDecisionUi,
 } from "./conflict-decision-model";
 import { compareConflictPages } from "./conflict-page-comparison";
-import { compareConflictRecords } from "./conflict-record-comparison";
+import { compareConflictRecords, conflictRecordParentText } from "./conflict-record-comparison";
 
 /** A refresh is only needed when the conflict identity itself changes. Keeping
  * this as a primitive avoids re-querying on unrelated parent renders. */
@@ -286,7 +286,7 @@ export function WorkspaceConflictDecisionControls({
                       {row
                         ? `${row.title} · ${row.deletedAt === null ? "通常" : "ゴミ箱"} · DB ${row.databasePageId}`
                         : "なし"}
-                      {row?.parentRecordId && ` · 親レコード ${row.parentRecordId}`}
+                      {row && ` · ${conflictRecordParentText(row)}`}
                       {row && (
                         <span className="conflict-comparison-body">
                           {row.values}
