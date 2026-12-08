@@ -132,15 +132,16 @@ export async function migrationGate(
 ) {
   await app.evaluate(({ ipcMain }, mode) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     const gate: any = ((globalThis as any).r6MigrationGate = {
       commits: [],
       resolves: [],
       results: [],
     });
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
-      const result = await original(event, request);
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
+      const reply = await original(event, request);
+      const result = reply.valueSlot?.value;
       if (request.type === "migration:resolve")
         gate.resolves.push(request.operation);
       if (request.type === "migration:commit") {
@@ -153,7 +154,7 @@ export async function migrationGate(
             gate.release = release;
           });
       }
-      return result;
+      return reply;
     });
   }, mode);
 }

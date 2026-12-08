@@ -207,16 +207,17 @@ export async function gateR5Database(
   await app.evaluate(
     ({ ipcMain }, config) => {
       const ipc = ipcMain as any,
-        original = ipc._invokeHandlers.get("folio:request");
+        original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
       const gate: any = ((globalThis as any).r5DatabaseGate = {
         commits: [],
         resolves: [],
         results: [],
         injected: false,
       });
-      ipc.removeHandler("folio:request");
-      ipc.handle("folio:request", async (event: any, request: any) => {
-        const result = await original(event, request);
+      ipc.removeHandler("folio:request:diagnostic-v1");
+      ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
+        const reply = await original(event, request);
+        const result = reply.valueSlot?.value;
         if (request.type === "database:resolve")
           gate.resolves.push(request.operation);
         if (request.type === "database:commit") {
@@ -236,7 +237,7 @@ export async function gateR5Database(
             });
           }
         }
-        return result;
+        return reply;
       });
     },
     { kind, mode },

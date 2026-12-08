@@ -57,13 +57,13 @@ test("a late search response cannot replace a newer query's results", async () =
     const window = running.window;
     await app.evaluate(({ ipcMain }) => {
       const ipc = ipcMain as any;
-      const original = ipc._invokeHandlers.get("folio:request");
+      const original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
       const gate: any = ((globalThis as any).r7SearchGate = {
         seen: [],
         held: false,
       });
-      ipc.removeHandler("folio:request");
-      ipc.handle("folio:request", async (event: any, request: any) => {
+      ipc.removeHandler("folio:request:diagnostic-v1");
+      ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
         const result = await original(event, request);
         if (request.type === "search") gate.seen.push(request.query);
         if (
@@ -72,7 +72,7 @@ test("a late search response cannot replace a newer query's results", async () =
           !gate.held
         ) {
           gate.held = true;
-          gate.result = result;
+          gate.result = result.valueSlot?.value;
           await new Promise<void>((release) => {
             gate.release = release;
           });

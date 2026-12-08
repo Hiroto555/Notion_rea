@@ -50,17 +50,18 @@ async function previewType(window: Page, name: string, type: Property["type"], o
 /** Let the real SQLite commit finish, then remove only its acknowledgment. */
 async function losePropertyAck(app: ElectronApplication) {
   await app.evaluate(({ipcMain}) => {
-    const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request");
+    const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     const gate: any = ((globalThis as any).r6PropertyGate = {commits: [], resolves: [], results: [], injected: false});
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
-      const result = await original(event, request);
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
+      const reply = await original(event, request);
+      const result = reply.valueSlot?.value;
       if (request.type === "property:resolve") gate.resolves.push(request.operation);
       if (request.type === "property:commit") {
         gate.commits.push(request.operation); gate.results.push(result);
         if (!gate.injected) {gate.injected = true; throw new Error("R6 synthetic post-COMMIT property ACK loss");}
       }
-      return result;
+      return reply;
     });
   });
 }

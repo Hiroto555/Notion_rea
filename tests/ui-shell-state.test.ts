@@ -382,13 +382,11 @@ describe("App shell wiring (AST)", () => {
       expect(source).toContain(marker);
   });
 
-  it("keeps the retry action resolve-only with the original guards", () => {
+  it("labels the receipt lookup as confirmation and explains retained input", () => {
     const source = app();
-    expect(source.match(/resolvePageSaves\(true\)/g)).toHaveLength(1);
-    expect(source.match(/保存を再試行/g)).toHaveLength(1);
-    expect(source).toContain(
-      'latchedRecoveryError() ? "復旧用保存を確認してから再試行" : "保存を再試行"',
-    );
+    expect(source).toContain("変更は再送されません");
+    expect(source).toContain("safe(resolvePageSaves)}>保存結果を確認");
+    expect(source).not.toContain(">保存を再試行</button>");
   });
 
   it("moves kind/updatedAt from above the body into the information pane", () => {

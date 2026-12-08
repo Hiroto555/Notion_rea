@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { mkdirSync, rmSync } from "node:fs";
+import { elapseVersionInterval } from "./version-history-clock";
 import { join } from "node:path";
 import { realDrag } from "./real-drag";
 import { observeDrag, dragEvidence } from "./drag-observer";
@@ -261,9 +262,17 @@ test("security boundary, page hierarchy, cycle error and versions", async () => 
   await window.locator(".folio-editor").click();
   await window.keyboard.insertText("Version one");
   await expect(window.locator(".save-state")).toHaveText("保存済み");
+  const storedPage = () => window.evaluate(async () => {
+    const snapshot = await globalThis.window.folio.request<any>({type: "load"});
+    return snapshot.pages.find((entry: any) => entry.title === "Nested");
+  });
+  await expect.poll(async () => JSON.stringify((await storedPage())?.doc)).toContain("Version one");
+  const pageId = (await storedPage()).id;
+  elapseVersionInterval(folder, pageId);
   await window.keyboard.press(shortcut("a"));
   await window.keyboard.insertText("Version two");
   await expect(window.locator(".save-state")).toHaveText("保存済み");
+  await openInspector(window);
   await window.getByRole("button", { name: "変更履歴を見る" }).click();
   await expect(window.getByRole("dialog")).toContainText("Version one");
   await window
@@ -422,7 +431,7 @@ test("real import/export, image/file attachments and complete backup", async () 
   expect(fs.readFileSync(downloaded, "utf8")).toBe("添付テキスト");
   await expect(window.locator(".save-state")).toHaveText("保存済み");
   const backup = await window.evaluate(() =>
-    globalThis.window.folio.request<string>({ type: "backup" }),
+    globalThis.window.folio.request<{ directory: string }>({ type: "workspaceBackup:create" }).then(result => result.directory),
   );
   expect(fs.existsSync(join(backup, "workspace.sqlite"))).toBe(true);
   expect(fs.readdirSync(join(backup, "assets"))).toHaveLength(2);
@@ -526,7 +535,7 @@ test("stale-write recovery preserves unsaved edits before reload", async () => {
     .getByLabel("ページタイトル", { exact: true })
     .fill("未保存の題名");
   await expect(window.getByRole("alert")).toContainText("競合");
-  await window.getByRole("button", { name: "保存を再試行" }).click();
+  await expect(window.getByRole("button", {name: "保存を再試行", exact: true})).toHaveCount(0);
   await expect(
     window.getByLabel("ページタイトル", { exact: true }),
   ).toHaveValue("未保存の題名");

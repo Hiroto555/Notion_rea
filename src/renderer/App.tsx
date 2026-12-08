@@ -136,6 +136,7 @@ import { setFindHighlight } from "../editor/find-highlight";
 import { describeDocumentLink, documentLinkClickAction, normalizeWebLink, parseDocumentLink } from "./document-links";
 import { pageFindLabel, revealPageFindIndex, stepPageFind } from "./page-find";
 import { PageFindBar } from "./PageFindBar";
+import { copyText } from "../editor/copy-text";
 import { replaceAllInEditor, replaceOneInEditor } from "../editor/find-replace";
 import {
   WRITING_GOAL_PRESETS,
@@ -1038,10 +1039,13 @@ export function App({
       queueMicrotask(() => update(operation.pageId, patch));
     }
   }
-  async function resolvePageSaves(retry = false) {
-    if (retry && composition.current) throw new Error("文字の変換を確定してから再試行してください。");
+  async function resolvePageSaves() {
+    // A held checkpoint still permits the existing read-only receipt lookup.
+    // On the healthy path, guard against a new failure while the lookup is queued.
+    const useGuardedLookup = !latchedRecoveryError();
+    if (useGuardedLookup && composition.current) throw new Error("文字の変換を確定してから再試行してください。");
     await enqueue(async () => {
-      if (retry) {
+      if (useGuardedLookup) {
         // Confirmation/retry is resolve-only at this boundary: a latched
         // checkpoint failure means this action sends no new request at all.
         // A healthy queue is only queried — never checkpointed, retried or
@@ -1050,7 +1054,7 @@ export function App({
         if (held) throw held;
       }
       for (const operation of [...pageOperations.current.values()]) {
-        const result = await (retry ? retryReliableSave : resolveReliableSave)(operation, retry ? recoveryGuardedRequest : api);
+        const result = await (useGuardedLookup ? retryReliableSave : resolveReliableSave)(operation, useGuardedLookup ? recoveryGuardedRequest : api);
         acknowledgePage(operation, result, true);
       }
     });
@@ -1625,6 +1629,7 @@ export function App({
           JSON.stringify(moved.doc) === JSON.stringify(binding.page.doc)) binding.page = moved;
       // The move is committed. Allow editing while the hierarchy refreshes;
       // refresh overlays any subsequent local edits through PendingEdits.
+      setWorkspaceBusy(false);
       setDialog((current) => (current === "move" ? null : current));
       await refresh();
       if (position === "inside" && parentId) setExpanded((prev) => new Set(prev).add(parentId));
@@ -2070,8 +2075,8 @@ export function App({
     };
   }
   const sidebarTreeFilter = useMemo(
-    () => filterSidebarTree(live, sidebarFilter),
-    [live, sidebarFilter],
+    () => filterSidebarTree(live, sidebarFilter, pageTags),
+    [live, sidebarFilter, pageTags],
   );
   const expandAllSidebar = useCallback(() => {
     const next = collectExpandableParentIds(live);
@@ -2089,12 +2094,10 @@ export function App({
       page.title,
       e?.getMarkdown() ?? JSON.stringify(page.database, null, 2),
     );
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(md).then(
-        () => setNotice("Markdown をクリップボードにコピーしました"),
-        () => setNotice("クリップボードへのコピーに失敗しました"),
-      );
-    }
+    void copyText(md).then(
+      () => setNotice("Markdown をクリップボードにコピーしました"),
+      () => setNotice("クリップボードへのコピーに失敗しました"),
+    );
   }, [page]);
   function tree(parentId: string | null, depth = 0): React.ReactNode {
     return pageTree
@@ -2451,7 +2454,7 @@ export function App({
       label: page && pageCovers[page.id] ? "ページカバーを削除" : "グラデーションカバーを追加",
       description: "ページ上部にNotion風のカバーバナーを表示します",
       keywords: ["cover", "banner", "gradient", "カバー", "バナー", "装飾"],
-      disabled: !page,
+      disabled: !page || isPageLocked,
     },
     {
       id: "duplicate-page",
@@ -2534,7 +2537,7 @@ export function App({
       updateReadingPrefs({ font: next });
     } else if (commandId === "toggle-lock" && page) {
       togglePageLock(page.id);
-    } else if (commandId === "toggle-cover" && page) {
+    } else if (commandId === "toggle-cover" && page && !isPageLocked) {
       setPageCoverPreset(page.id, pageCovers[page.id] ? null : "aurora");
     } else if (commandId === "duplicate-page") {
       duplicate();
@@ -2965,6 +2968,7 @@ export function App({
                       </button>
                       <button
                         type="button"
+                        disabled={isPageLocked}
                         onClick={() => {
                           setPageCoverPreset(
                             page.id,
@@ -3031,21 +3035,10 @@ export function App({
             {error}
             {edits.current.size ? (
               <div>
-                {pageOperations.current.size > 0 && <button onClick={() => safe(resolvePageSaves)}>保存結果を確認</button>}
-                <button
-                  onClick={() => {
-                    if (pageOperations.current.size > 0) {
-                      safe(() => resolvePageSaves(true));
-                      return;
-                    }
-                    // Existing Page drafts do not reliably retain their input
-                    // revision. Replaying them against a refreshed Page could
-                    // silently overwrite a newer external edit.
-                    fail("保存の競合を安全に再試行できません。未保存の変更を記録してから内容を確認してください。");
-                  }}
-                >
-                  {latchedRecoveryError() ? "復旧用保存を確認してから再試行" : "保存を再試行"}
-                </button>
+                {pageOperations.current.size > 0 ? <>
+                  <span>入力を保持しています。保存結果を照会しても、変更は再送されません。</span>
+                  <button onClick={() => safe(resolvePageSaves)}>保存結果を確認</button>
+                </> : <span>保存の競合を安全に再試行できません。未保存の変更を記録してから内容を確認してください。</span>}
                 <button
                   onClick={() =>
                     safe(async () => {
@@ -3195,7 +3188,9 @@ export function App({
         </div>}
         {pageCreation.current?.firstUncheckpointed() && <div className="r5-database-operation" role="status">
           <span>{pageCreation.current.firstUncheckpointed()!.message}</span>
-          <button onClick={retryUncheckpointedPageCreation}>ページ作成を再試行</button>
+          {latchedRecoveryError()
+            ? <span>ページ作成は未送信です。復旧用保存の結果を確認できないため、入力を保持して再送を停止しました。</span>
+            : <button onClick={retryUncheckpointedPageCreation}>ページ作成を再試行</button>}
         </div>}
         <div className="document-layout" style={{ position: "relative" }}>
           <div
@@ -3217,7 +3212,7 @@ export function App({
                 data-page-width={effectivePageWidth(activeDatabase?.page ?? page)}
                 data-document-error={page.documentError ? "true" : undefined}
               >
-                {!page.cover && pageCovers[page.id] && (
+                {pageCovers[page.id] && (
                   <PageCoverBar
                     coverId={pageCovers[page.id]}
                     locked={isPageLocked}
@@ -3259,7 +3254,7 @@ export function App({
                     </div>
                   );
                 })()}
-                {page.cover && (
+                {page.cover && !pageCovers[page.id] && (
                   <div
                     className={
                       "cover " +
@@ -3276,7 +3271,7 @@ export function App({
                     <div className="cover-landscape" />
                     <button
                       title="カバーの色・画像を切り替え"
-                      disabled={recordIds.has(page.id) || recordDatabaseIdsRef.current.has(page.id)}
+                      disabled={isPageLocked || recordIds.has(page.id) || recordDatabaseIdsRef.current.has(page.id)}
                       onClick={() =>
                         update(page.id, {
                           cover:
@@ -3362,9 +3357,10 @@ export function App({
                       )}
                     </div>
                     <div className="page-tools" hidden={recordIds.has(page.id) || recordDatabaseIdsRef.current.has(page.id)}>
-                      {!page.cover && (
+                      {!page.cover && !pageCovers[page.id] && (
                         <button
                           title="このページにカバーを追加"
+                          disabled={isPageLocked}
                           onClick={() => update(page.id, { cover: "sage" })}
                         >
                           カバーを追加
@@ -3376,6 +3372,7 @@ export function App({
                       </button>
                       <button
                         title="画像をカバーに設定"
+                        disabled={isPageLocked}
                         onClick={() =>
                           safe(async () => {
                             const f = await api<{
@@ -3397,7 +3394,7 @@ export function App({
                     aria-label="ページタイトル"
                     placeholder="無題"
                     value={page.title}
-                    disabled={!!page.documentError || restoringIds.has(page.id) || recordIds.has(page.id) ||
+                    disabled={isPageLocked || !!page.documentError || restoringIds.has(page.id) || recordIds.has(page.id) ||
                       (recordDatabaseIdsRef.current.has(page.id) && (!activeDatabase || ["unknown", "conflict", "blocked"].includes(activeDatabase.state)))}
                     onChange={(e) => update(page.id, { title: e.target.value }, displayedSession?.sessionId)}
                     onKeyDown={(e) => {
@@ -3414,7 +3411,7 @@ export function App({
                     onAddTag={(tag) => addPageTag(page.id, tag)}
                     onRemoveTag={(tag) => removePageTag(page.id, tag)}
                     onSelectTag={(tag) => {
-                      setSidebarFilter(tag);
+                      setSidebarFilter("#" + tag);
                       setSidebar(true);
                     }}
                   />
@@ -3750,7 +3747,7 @@ export function App({
           insights={computeWorkspaceInsights(pages, lockedPageIds, pageTags)}
           onSelectPage={(id) => select(id)}
           onSelectTag={(tag) => {
-            setSidebarFilter(tag);
+            setSidebarFilter("#" + tag);
             setSidebar(true);
           }}
           onClose={() => setInsightsOpen(false)}
@@ -4083,7 +4080,7 @@ export function App({
         onOpen={async (result) => {await backupWriteEntry.write({type: "workspaceBackup:open", ticket: result.ticket});}}
       />}
       {structural && <StructuralDatabaseDialog family={structural.family} owner={structural.owner}
-        workspace={appApi.workspace} structure={appApi.structure}
+        workspace={appApi.workspace} structure={appApi.structure} checkpointHeld={!!latchedRecoveryError()}
         onClose={() => setStructural(null)} retain={retainStructural}
         onApplied={async () => {await ensureSaved(); await retainStructural(null); window.location.reload();}} />}
       {orderRepairOpen && <PageOrderRepairDialog pages={pages}

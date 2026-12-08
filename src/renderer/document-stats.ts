@@ -10,6 +10,7 @@ export interface DocumentStats {
 function collectText(node: Doc | undefined): string {
   if (!node) return "";
   if (node.text) return node.text;
+  if (node.type === "hardBreak") return "\n";
   return (node.content ?? []).map(collectText).join("");
 }
 

@@ -78,19 +78,20 @@ test("S2 menu F11: delayed load preserves local edit and page hierarchy through 
       captureState();
     });
     await s.app.evaluate(({ ipcMain }, ids) => {
-      const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request"); let armed = false, serial = 0;
+      const ipc = ipcMain as any, original = ipc._invokeHandlers.get("folio:request:diagnostic-v1"); let armed = false, serial = 0;
       const journal: unknown[] = [];
       (globalThis as any).moveJournal = journal;
       const clock = () => ({ time: Date.now(), monotonicMs: performance.now() });
-      ipc.removeHandler("folio:request");
-      ipc.handle("folio:request", async (event: any, req: any) => {
+      ipc.removeHandler("folio:request:diagnostic-v1");
+      ipc.handle("folio:request:diagnostic-v1", async (event: any, req: any) => {
         if (!["move", "load", "update", "save:commit"].includes(req.type)) return original(event, req);
         const call = ++serial;
         const operation = req.operation ?? req;
         journal.push({ ...clock(), call, type: req.type, stage: "request", id: req.id ?? operation.pageId, parentId: req.parentId,
           beforeId: req.beforeId, revision: operation.revision, patch: operation.patch });
         try {
-          const result = await original(event, req);
+          const reply = await original(event, req);
+          const result = reply.valueSlot?.value;
           const pages = req.type === "load" ? result?.pages?.filter((p: any) => [ids.source, ids.target, ids.child].includes(p.id)).map((p: any) => ({ id: p.id, parentId: p.parentId, title: p.title, revision: p.revision })) : undefined;
           const saved = result?.page ?? result;
           journal.push({ ...clock(), call, type: req.type, stage: "store-result", id: saved?.id, revision: saved?.revision, title: saved?.title, pages });
@@ -103,7 +104,7 @@ test("S2 menu F11: delayed load preserves local edit and page hierarchy through 
             journal.push({ ...clock(), call, type: req.type, stage: "released" });
           }
           journal.push({ ...clock(), call, type: req.type, stage: "ack" });
-          return result;
+          return reply;
         } catch (error) {
           journal.push({ ...clock(), call, type: req.type, stage: "error", message: error instanceof Error ? error.message : String(error) });
           throw error;

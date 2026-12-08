@@ -14,16 +14,17 @@ export async function gateR7Save(
   await app.evaluate(
     ({ ipcMain }, config) => {
       const ipc = ipcMain as any;
-      const original = ipc._invokeHandlers.get("folio:request");
+      const original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
       const gate: any = ((globalThis as any).r7SaveGate = {
         commits: [],
         resolves: [],
         results: [],
         injected: false,
       });
-      ipc.removeHandler("folio:request");
-      ipc.handle("folio:request", async (event: any, request: any) => {
-        const result = await original(event, request);
+      ipc.removeHandler("folio:request:diagnostic-v1");
+      ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
+        const reply = await original(event, request);
+        const result = reply.valueSlot?.value;
         if (request.type === "save:resolve")
           gate.resolves.push(structuredClone(request.operation));
         if (
@@ -43,7 +44,7 @@ export async function gateR7Save(
             });
           }
         }
-        return result;
+        return reply;
       });
     },
     { pageId, mode },

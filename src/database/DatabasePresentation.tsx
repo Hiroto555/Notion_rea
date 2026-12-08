@@ -1,3 +1,4 @@
+import type { RecordTableExtras } from "./ControlledRecordTable";
 import {
   useCallback,
   useEffect,
@@ -5,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   AlertTriangle,
@@ -109,6 +111,8 @@ export type DatabasePresentationComponentProps = DatabasePresentationProps & {
    */
   databasePageId?: string;
   className?: string;
+  renderLiveTable?: (rows: RecordProjection[], extras: RecordTableExtras) => ReactNode;
+  tableLayout?: ReturnType<typeof ui.displayOf>;
   /** Render a separate non-editing surface. Keep the mode fixed for a mounted
    * instance: changing it unmounts the editable writer and its local drafts.
    * A caller must first settle and preserve any editable state. */
@@ -675,7 +679,7 @@ function ReadOnlyDatabasePresentation({
 }
 
 function EditableDatabasePresentation({
-  hideNavigation = false, recordBodies,
+  hideNavigation = false, recordBodies, renderLiveTable, tableLayout,
   value,
   callbacks,
   databasePageId,
@@ -691,7 +695,7 @@ function EditableDatabasePresentation({
   const view = display.view;
   const [quickSearch, setQuickSearch] = useState("");
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
-  const rawVisible = useMemo(() => ui.visibleRecords(display), [display]);
+  const rawVisible = useMemo(() => ui.visibleRecords(tableLayout ?? display), [tableLayout, display]);
   const visible = useMemo(
     () => filterRecordsByKeyword(rawVisible, display.settings.properties, quickSearch),
     [rawVisible, display.settings.properties, quickSearch],
@@ -700,7 +704,7 @@ function EditableDatabasePresentation({
     () => suggestFormulaPresets(display.settings.properties),
     [display.settings.properties],
   );
-  const grouped = useMemo(() => ui.groupedRecords(display), [display]);
+  const grouped = useMemo(() => ui.groupedRecords(tableLayout ?? display), [tableLayout, display]);
   const boardGroups = useMemo(() => ui.boardGroups(display), [display]);
   const calendarProperty = useMemo(
     () => ui.calendarProperty(display),
@@ -1298,364 +1302,436 @@ function EditableDatabasePresentation({
     </article>
   );
 
-  const table = (rows: RecordProjection[], keyPrefix = "") => (
-    <div className="r3-table-wrap">
-      <table className="r3-table">
-        <thead>
-          <tr>
-            <th scope="col" className="r3-select-col">
-              <input
-                type="checkbox"
-                aria-label="表示中のレコードをすべて選択"
-                checked={rows.length > 0 && rows.every((r) => selectedRowIds.has(r.pageId))}
-                onChange={() =>
-                  setSelectedRowIds((prev) =>
-                    toggleSelectAllRows(
-                      prev,
-                      rows.map((r) => r.pageId),
-                    ),
-                  )
-                }
-              />
+  const liveRecords = useMemo(
+    () => new Map(value.records.map((record) => [record.pageId, record])),
+    [value.records],
+  );
+  const table = (layoutRows: RecordProjection[], keyPrefix = "") => {
+    const rows = layoutRows.map(
+      (record) => liveRecords.get(record.pageId) ?? record,
+    );
+    const extras: RecordTableExtras = {
+      selectionHeader: (
+        <th scope="col" className="r3-select-col">
+          <input
+            type="checkbox"
+            aria-label="表示中のレコードをすべて選択"
+            checked={
+              rows.length > 0 && rows.every((r) => selectedRowIds.has(r.pageId))
+            }
+            onChange={() =>
+              setSelectedRowIds((prev) =>
+                toggleSelectAllRows(
+                  prev,
+                  rows.map((r) => r.pageId),
+                ),
+              )
+            }
+          />
+        </th>
+      ),
+      columnHeaders: (
+        <>
+          {formulaColumns.map((fc) => (
+            <th
+              scope="col"
+              key={fc.id}
+              className="r3-formula-th"
+              title={fc.expression}
+            >
+              <span className="r3-formula-badge">fx</span> {fc.name}
+              <button
+                type="button"
+                className="r3-formula-remove"
+                aria-label={`計算列 ${fc.name} を削除`}
+                onClick={() => {
+                  const next = formulaColumns.filter(
+                    (item) => item.id !== fc.id,
+                  );
+                  setFormulaColumns(next);
+                  saveFormulaColumns(databaseId, next);
+                }}
+              >
+                ×
+              </button>
             </th>
-            <th scope="col">Aa 名前</th>
-            {display.settings.properties.map((property) => (
-              <th scope="col" key={property.id}>
-                {property.name}
-              </th>
-            ))}
+          ))}
+          {relationConfig.relations.map((rel) => (
+            <th scope="col" key={rel.id} className="r3-relation-th">
+              <span className="r3-relation-badge">↗</span> {rel.name}
+              <button
+                type="button"
+                className="r3-formula-remove"
+                aria-label={`リレーション列 ${rel.name} を削除`}
+                onClick={() =>
+                  updateRelationConfig((prev) => ({
+                    ...prev,
+                    relations: prev.relations.filter((r) => r.id !== rel.id),
+                    rollups: prev.rollups.filter(
+                      (ru) => ru.relationColumnId !== rel.id,
+                    ),
+                  }))
+                }
+              >
+                ×
+              </button>
+            </th>
+          ))}
+          {relationConfig.rollups.map((ru) => (
+            <th
+              scope="col"
+              key={ru.id}
+              className="r3-rollup-th"
+              title={`ロールアップ: ${ROLLUP_AGGREGATION_LABELS[ru.aggregation]}`}
+            >
+              <span className="r3-rollup-badge">Σ</span> {ru.name}
+              <button
+                type="button"
+                className="r3-formula-remove"
+                aria-label={`ロールアップ列 ${ru.name} を削除`}
+                onClick={() =>
+                  updateRelationConfig((prev) => ({
+                    ...prev,
+                    rollups: prev.rollups.filter((item) => item.id !== ru.id),
+                  }))
+                }
+              >
+                ×
+              </button>
+            </th>
+          ))}
+        </>
+      ),
+      selectCell: (record) => (
+        <td className="r3-select-col">
+          <input
+            type="checkbox"
+            aria-label={`選択 ${ui.recordTitle(record)}`}
+            checked={selectedRowIds.has(record.pageId)}
+            onChange={() =>
+              setSelectedRowIds((prev) =>
+                toggleSelectedRow(prev, record.pageId),
+              )
+            }
+          />
+        </td>
+      ),
+      valueCells: (record) => (
+        <>
+          {formulaColumns.map((fc) => {
+            const evaluated = evaluateFormula(
+              fc.expression,
+              display.settings.properties,
+              record,
+            );
+            return (
+              <td
+                key={fc.id}
+                className={
+                  "r3-formula-cell" + (evaluated.ok ? "" : " is-error")
+                }
+                title={fc.expression}
+              >
+                {formatFormulaResult(evaluated)}
+              </td>
+            );
+          })}
+          {relationConfig.relations.map((rel) => {
+            const linkedIds = getLinkedIds(
+              relationConfig.links,
+              rel.id,
+              record.pageId,
+            );
+            const linkedRecords = linkedIds
+              .map((id) => display.activeRecords.find((r) => r.pageId === id))
+              .filter((r): r is RecordProjection => !!r);
+            const candidates = display.activeRecords.filter(
+              (r) =>
+                r.pageId !== record.pageId && !linkedIds.includes(r.pageId),
+            );
+            return (
+              <td key={rel.id} className="r3-relation-cell">
+                <div className="r3-relation-chips">
+                  {linkedRecords.map((target) => (
+                    <span key={target.pageId} className="r3-relation-chip">
+                      <button
+                        type="button"
+                        className="r3-relation-chip-open"
+                        onClick={() => callbacks.openRecord(target.pageId)}
+                      >
+                        {ui.recordTitle(target)}
+                      </button>
+                      <button
+                        type="button"
+                        className="r3-relation-chip-remove"
+                        aria-label={`${ui.recordTitle(target)} の関連付けを解除`}
+                        onClick={() =>
+                          updateRelationConfig((prev) =>
+                            unlinkRelationRecord(
+                              prev,
+                              rel.id,
+                              record.pageId,
+                              target.pageId,
+                            ),
+                          )
+                        }
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  {candidates.length > 0 && (
+                    <select
+                      aria-label={`${rel.name} に関連レコードを追加`}
+                      className="r3-relation-select"
+                      value=""
+                      onChange={(event) => {
+                        const targetId = event.target.value;
+                        if (!targetId) return;
+                        updateRelationConfig((prev) =>
+                          linkRelationRecord(
+                            prev,
+                            rel.id,
+                            record.pageId,
+                            targetId,
+                          ),
+                        );
+                      }}
+                    >
+                      <option value="">＋関連付け</option>
+                      {candidates.map((cand) => (
+                        <option key={cand.pageId} value={cand.pageId}>
+                          {ui.recordTitle(cand)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </td>
+            );
+          })}
+          {relationConfig.rollups.map((ru) => {
+            const linkedIds = getLinkedIds(
+              relationConfig.links,
+              ru.relationColumnId,
+              record.pageId,
+            );
+            const linkedItems: RelatedItem[] = linkedIds
+              .map((id) => display.activeRecords.find((r) => r.pageId === id))
+              .filter((r): r is RecordProjection => !!r)
+              .map((r) => ({
+                id: r.pageId,
+                title: ui.recordTitle(r),
+                icon: r.icon,
+                values: r.values,
+              }));
+            return (
+              <td key={ru.id} className="r3-rollup-cell">
+                {computeRollupValue(ru, linkedItems)}
+              </td>
+            );
+          })}
+        </>
+      ),
+      footer: rows.length > 0 && (
+        <tfoot className="r3-table-summary">
+          <tr>
+            <td className="r3-select-col" />
+            <td>
+              <span className="r3-summary-count">{rows.length} 件</span>
+            </td>
+            {display.settings.properties.map((property) => {
+              const mode = aggregations[property.id] ?? "none";
+              const result = computeColumnAggregation(rows, property, mode);
+              return (
+                <td key={property.id}>
+                  <div className="r3-summary-cell">
+                    <select
+                      className="r3-summary-select"
+                      aria-label={`${property.name} の集計`}
+                      value={mode}
+                      onChange={(event) =>
+                        setAggregations((prev) => ({
+                          ...prev,
+                          [property.id]: event.target
+                            .value as ColumnAggregation,
+                        }))
+                      }
+                    >
+                      {aggregationOptionsFor(property.type).map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {result && (
+                      <span className="r3-summary-value">{result}</span>
+                    )}
+                  </div>
+                </td>
+              );
+            })}
             {formulaColumns.map((fc) => (
-              <th scope="col" key={fc.id} className="r3-formula-th" title={fc.expression}>
-                <span className="r3-formula-badge">fx</span> {fc.name}
-                <button
-                  type="button"
-                  className="r3-formula-remove"
-                  aria-label={`計算列 ${fc.name} を削除`}
-                  onClick={() => {
-                    const next = formulaColumns.filter((item) => item.id !== fc.id);
-                    setFormulaColumns(next);
-                    saveFormulaColumns(databaseId, next);
-                  }}
-                >
-                  ×
-                </button>
-              </th>
+              <td key={fc.id} className="r3-formula-footer">
+                fx
+              </td>
             ))}
             {relationConfig.relations.map((rel) => (
-              <th scope="col" key={rel.id} className="r3-relation-th">
-                <span className="r3-relation-badge">↗</span> {rel.name}
-                <button
-                  type="button"
-                  className="r3-formula-remove"
-                  aria-label={`リレーション列 ${rel.name} を削除`}
-                  onClick={() =>
-                    updateRelationConfig((prev) => ({
-                      ...prev,
-                      relations: prev.relations.filter((r) => r.id !== rel.id),
-                      rollups: prev.rollups.filter((ru) => ru.relationColumnId !== rel.id),
-                    }))
-                  }
-                >
-                  ×
-                </button>
-              </th>
+              <td key={rel.id} className="r3-formula-footer">
+                ↗
+              </td>
             ))}
             {relationConfig.rollups.map((ru) => (
-              <th
-                scope="col"
-                key={ru.id}
-                className="r3-rollup-th"
-                title={`ロールアップ: ${ROLLUP_AGGREGATION_LABELS[ru.aggregation]}`}
-              >
-                <span className="r3-rollup-badge">Σ</span> {ru.name}
-                <button
-                  type="button"
-                  className="r3-formula-remove"
-                  aria-label={`ロールアップ列 ${ru.name} を削除`}
-                  onClick={() =>
-                    updateRelationConfig((prev) => ({
-                      ...prev,
-                      rollups: prev.rollups.filter((item) => item.id !== ru.id),
-                    }))
-                  }
-                >
-                  ×
-                </button>
-              </th>
+              <td key={ru.id} className="r3-formula-footer">
+                Σ
+              </td>
             ))}
-            <th scope="col" aria-label="操作" />
+            <td />
           </tr>
-        </thead>
-        <tbody>
-          {rows.map((record) => (
-            <tr
-              key={keyPrefix + record.pageId}
-              data-record-id={record.pageId}
-              className={selectedRowIds.has(record.pageId) ? "is-selected" : undefined}
-            >
-              <td className="r3-select-col">
-                <input
-                  type="checkbox"
-                  aria-label={`選択 ${ui.recordTitle(record)}`}
-                  checked={selectedRowIds.has(record.pageId)}
-                  onChange={() =>
-                    setSelectedRowIds((prev) => toggleSelectedRow(prev, record.pageId))
-                  }
-                />
-              </td>
-              <td className="r3-cell-title">
-                <input
-                  aria-label={"レコード名 " + ui.recordTitle(record)}
-                  className="r3-title-input"
-                  maxLength={500}
-                  value={titleText(record)}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    beginCellEdit(record, ui.TITLE_PROPERTY_ID);
-                    setCellDraft(record, ui.TITLE_PROPERTY_ID, value);
-                    sendCellPatch(record, ui.TITLE_PROPERTY_ID, value);
-                  }}
-                  onBlur={() => flushCell(record, ui.TITLE_PROPERTY_ID)}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return;
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      event.currentTarget.blur();
-                    } else if (event.key === "Escape") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      revertCell(record, ui.TITLE_PROPERTY_ID);
-                      event.currentTarget.blur();
-                    }
-                  }}
-                />
-              </td>
+        </tfoot>
+      ),
+    };
+    if (renderLiveTable) return renderLiveTable(rows, extras);
+    return (
+      <div className="r3-table-wrap">
+        <table className="r3-table">
+          <thead>
+            <tr>
+              {extras.selectionHeader}
+              <th scope="col">Aa 名前</th>
               {display.settings.properties.map((property) => (
-                <td
-                  key={property.id}
-                  onBlur={() => flushCell(record, property.id)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Escape") return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    revertCell(record, property.id);
-                    (event.target as HTMLElement).blur();
-                  }}
-                >
-                  <PropertyField
-                    property={property}
-                    ariaLabel={property.name + " " + ui.recordTitle(record)}
-                    value={cellValue(record, property.id)}
-                    onChange={(cell) => {
-                      beginCellEdit(record, property.id);
-                      setCellDraft(record, property.id, cell);
-                      sendCellPatch(record, property.id, cell);
+                <th scope="col" key={property.id}>
+                  {property.name}
+                </th>
+              ))}
+              {extras.columnHeaders}
+              <th scope="col" aria-label="操作" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((record) => (
+              <tr
+                key={keyPrefix + record.pageId}
+                data-record-id={record.pageId}
+                className={
+                  selectedRowIds.has(record.pageId) ? "is-selected" : undefined
+                }
+              >
+                {extras.selectCell(record)}
+                <td className="r3-cell-title">
+                  <input
+                    aria-label={"レコード名 " + ui.recordTitle(record)}
+                    className="r3-title-input"
+                    maxLength={500}
+                    value={titleText(record)}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      beginCellEdit(record, ui.TITLE_PROPERTY_ID);
+                      setCellDraft(record, ui.TITLE_PROPERTY_ID, value);
+                      sendCellPatch(record, ui.TITLE_PROPERTY_ID, value);
+                    }}
+                    onBlur={() => flushCell(record, ui.TITLE_PROPERTY_ID)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        revertCell(record, ui.TITLE_PROPERTY_ID);
+                        event.currentTarget.blur();
+                      }
                     }}
                   />
                 </td>
-              ))}
-              {formulaColumns.map((fc) => {
-                const evaluated = evaluateFormula(
-                  fc.expression,
-                  display.settings.properties,
-                  record,
-                );
-                return (
+                {display.settings.properties.map((property) => (
                   <td
-                    key={fc.id}
-                    className={"r3-formula-cell" + (evaluated.ok ? "" : " is-error")}
-                    title={fc.expression}
+                    key={property.id}
+                    onBlur={() => flushCell(record, property.id)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      revertCell(record, property.id);
+                      (event.target as HTMLElement).blur();
+                    }}
                   >
-                    {formatFormulaResult(evaluated)}
+                    <PropertyField
+                      property={property}
+                      ariaLabel={property.name + " " + ui.recordTitle(record)}
+                      value={cellValue(record, property.id)}
+                      onChange={(cell) => {
+                        beginCellEdit(record, property.id);
+                        setCellDraft(record, property.id, cell);
+                        sendCellPatch(record, property.id, cell);
+                      }}
+                    />
                   </td>
-                );
-              })}
-              {relationConfig.relations.map((rel) => {
-                const linkedIds = getLinkedIds(relationConfig.links, rel.id, record.pageId);
-                const linkedRecords = linkedIds
-                  .map((id) => display.activeRecords.find((r) => r.pageId === id))
-                  .filter((r): r is RecordProjection => !!r);
-                const candidates = display.activeRecords.filter(
-                  (r) => r.pageId !== record.pageId && !linkedIds.includes(r.pageId),
-                );
-                return (
-                  <td key={rel.id} className="r3-relation-cell">
-                    <div className="r3-relation-chips">
-                      {linkedRecords.map((target) => (
-                        <span key={target.pageId} className="r3-relation-chip">
-                          <button
-                            type="button"
-                            className="r3-relation-chip-open"
-                            onClick={() => callbacks.openRecord(target.pageId)}
-                          >
-                            {ui.recordTitle(target)}
-                          </button>
-                          <button
-                            type="button"
-                            className="r3-relation-chip-remove"
-                            aria-label={`${ui.recordTitle(target)} の関連付けを解除`}
-                            onClick={() =>
-                              updateRelationConfig((prev) =>
-                                unlinkRelationRecord(prev, rel.id, record.pageId, target.pageId),
-                              )
-                            }
-                          >
-                            ×
-                          </button>
-                        </span>
-                      ))}
-                      {candidates.length > 0 && (
-                        <select
-                          aria-label={`${rel.name} に関連レコードを追加`}
-                          className="r3-relation-select"
-                          value=""
-                          onChange={(event) => {
-                            const targetId = event.target.value;
-                            if (!targetId) return;
-                            updateRelationConfig((prev) =>
-                              linkRelationRecord(prev, rel.id, record.pageId, targetId),
-                            );
-                          }}
-                        >
-                          <option value="">＋関連付け</option>
-                          {candidates.map((cand) => (
-                            <option key={cand.pageId} value={cand.pageId}>
-                              {ui.recordTitle(cand)}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                  </td>
-                );
-              })}
-              {relationConfig.rollups.map((ru) => {
-                const linkedIds = getLinkedIds(
-                  relationConfig.links,
-                  ru.relationColumnId,
-                  record.pageId,
-                );
-                const linkedItems: RelatedItem[] = linkedIds
-                  .map((id) => display.activeRecords.find((r) => r.pageId === id))
-                  .filter((r): r is RecordProjection => !!r)
-                  .map((r) => ({
-                    id: r.pageId,
-                    title: ui.recordTitle(r),
-                    icon: r.icon,
-                    values: r.values,
-                  }));
-                return (
-                  <td key={ru.id} className="r3-rollup-cell">
-                    {computeRollupValue(ru, linkedItems)}
-                  </td>
-                );
-              })}
-              <td className="r3-row-actions">
-                <button
-                  type="button"
-                  data-record-origin={record.pageId}
-                  aria-label={"開く " + ui.recordTitle(record)}
-                  title="レコードを開く"
-                  disabled={busy(record)}
-                  onClick={() => openRecord(record.pageId)}
-                >
-                  <ArrowRight size={14} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={"複製 " + ui.recordTitle(record)}
-                  title="レコードを複製"
-                  disabled={busy(record)}
-                  onClick={() => duplicateRecord(record)}
-                >
-                  <Copy size={13} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={"ゴミ箱へ移動 " + ui.recordTitle(record)}
-                  title="ゴミ箱へ移動"
-                  disabled={busy(record)}
-                  onClick={() => trashRecord(record)}
-                >
-                  <Trash2 size={13} aria-hidden="true" />
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-        {rows.length > 0 && (
-          <tfoot className="r3-table-summary">
-            <tr>
-              <td className="r3-select-col" />
-              <td>
-                <span className="r3-summary-count">{rows.length} 件</span>
-              </td>
-              {display.settings.properties.map((property) => {
-                const mode = aggregations[property.id] ?? "none";
-                const result = computeColumnAggregation(rows, property, mode);
-                return (
-                  <td key={property.id}>
-                    <div className="r3-summary-cell">
-                      <select
-                        className="r3-summary-select"
-                        aria-label={`${property.name} の集計`}
-                        value={mode}
-                        onChange={(event) =>
-                          setAggregations((prev) => ({
-                            ...prev,
-                            [property.id]: event.target.value as ColumnAggregation,
-                          }))
-                        }
-                      >
-                        {aggregationOptionsFor(property.type).map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      {result && (
-                        <span className="r3-summary-value">{result}</span>
-                      )}
-                    </div>
-                  </td>
-                );
-              })}
-              {formulaColumns.map((fc) => (
-                <td key={fc.id} className="r3-formula-footer">
-                  fx
+                ))}
+                {extras.valueCells(record)}
+                <td className="r3-row-actions">
+                  <button
+                    type="button"
+                    data-record-origin={record.pageId}
+                    aria-label={"開く " + ui.recordTitle(record)}
+                    title="レコードを開く"
+                    disabled={busy(record)}
+                    onClick={() => openRecord(record.pageId)}
+                  >
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={"複製 " + ui.recordTitle(record)}
+                    title="レコードを複製"
+                    disabled={busy(record)}
+                    onClick={() => duplicateRecord(record)}
+                  >
+                    <Copy size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={"ゴミ箱へ移動 " + ui.recordTitle(record)}
+                    title="ゴミ箱へ移動"
+                    disabled={busy(record)}
+                    onClick={() => trashRecord(record)}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </button>
                 </td>
-              ))}
-              {relationConfig.relations.map((rel) => (
-                <td key={rel.id} className="r3-formula-footer">
-                  ↗
-                </td>
-              ))}
-              {relationConfig.rollups.map((ru) => (
-                <td key={ru.id} className="r3-formula-footer">
-                  Σ
-                </td>
-              ))}
-              <td />
-            </tr>
-          </tfoot>
+              </tr>
+            ))}
+          </tbody>
+          {extras.footer}
+        </table>
+        {!rows.length && (
+          <p className="r3-empty">条件に一致するアイテムがありません。</p>
         )}
-      </table>
-      {!rows.length && (
-        <p className="r3-empty">条件に一致するアイテムがありません。</p>
-      )}
-    </div>
-  );
+      </div>
+    );
+  };
 
   const tableBody = () => {
     if (view.groupBy) {
-      const groups = grouped;
+      const ids = new Set(visible.map((record) => record.pageId));
+      const groups = grouped
+        .map((group) => ({
+          ...group,
+          records: group.records.filter((record) => ids.has(record.pageId)),
+        }))
+        .filter((group) => group.records.length);
       if (!groups.length) {
         return <p className="r3-empty">アイテムがありません。</p>;
       }
       return (
-        <div className="r3-groups">
+        <div className={renderLiveTable ? "r5-record-groups" : "r3-groups"}>
           {groups.map((group) => (
-            <section className="r3-group" key={group.key}>
+            <section
+              className="r3-group"
+              key={group.key}
+              aria-label={"グループ " + (group.label || "未設定")}
+            >
               <h4>
                 {group.label || "グループ"}{" "}
                 <small>{group.records.length}</small>
@@ -1666,7 +1742,7 @@ function EditableDatabasePresentation({
         </div>
       );
     }
-    if (!visible.length)
+    if (!visible.length && !renderLiveTable)
       return <p className="r3-empty">アイテムがありません。</p>;
     return table(visible);
   };
@@ -1866,6 +1942,99 @@ function EditableDatabasePresentation({
     }
   };
 
+  const tableTools = <>
+        <input
+          type="search"
+          className="r3-quick-search"
+          aria-label="レコードをキーワードで絞り込み"
+          placeholder="レコード絞り込み…"
+          value={quickSearch}
+          onChange={(event) => setQuickSearch(event.target.value)}
+        />
+        <span className="r3-db-status" role="status" aria-live="polite">
+          {writer.pending ? "ビュー設定を保存中…" : notice}
+        </span>
+        <button
+          type="button"
+          title="現在のビューをCSVとして書き出す"
+          onClick={() => {
+            const csv = buildDatabaseCsv(
+              display.settings.properties,
+              visible,
+              formulaColumns,
+            );
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            const safeName = (view.name || "database").replace(/[\\/:*?"<>|]/g, "_");
+            link.download = `${safeName}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+            setNotice(`CSVを書き出しました（${visible.length}件）`);
+          }}
+        >
+          <Download size={14} aria-hidden="true" />
+          CSV出力
+        </button>
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={async (event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            setImportingCsv(true);
+            setError(null);
+            try {
+              const text = await file.text();
+              const parsed = mapCsvToRecords(text, display.settings.properties);
+              if (parsed.length === 0) {
+                setNotice("取り込めるデータ行がありませんでした。");
+                return;
+              }
+              let imported = 0;
+              for (const row of parsed) {
+                const created = await callbacks.createRecord(toCreateRecordInput(row));
+                if (created) imported++;
+              }
+              setNotice(`CSVから ${imported} 件のレコードを取り込みました`);
+            } catch (err) {
+              setError(ui.errorMessage(err));
+            } finally {
+              setImportingCsv(false);
+            }
+          }}
+        />
+        <button
+          type="button"
+          disabled={importingCsv || creating}
+          title="CSVファイルからレコードを一括取り込み"
+          onClick={() => csvInputRef.current?.click()}
+        >
+          <Upload size={14} aria-hidden="true" />
+          {importingCsv ? "取込中…" : "CSV取込"}
+        </button>
+        <button
+          type="button"
+          title="式で値を自動計算する計算列を追加"
+          onClick={() => setFormulaForm((open) => !open)}
+        >
+          fx 計算列
+        </button>
+        <button
+          type="button"
+          title="レコード同士の関連付け（リレーション）と集計（ロールアップ）列を追加"
+          onClick={() => setRelationForm((open) => !open)}
+        >
+          ↗ リレーション
+        </button>
+  </>;
+
   return (
     <section
       className={"r3-db " + className}
@@ -2000,96 +2169,7 @@ function EditableDatabasePresentation({
           <option value="desc">降順</option>
         </select>
         <span className="r3-toolbar-spacer" />
-        <input
-          type="search"
-          className="r3-quick-search"
-          aria-label="レコードをキーワードで絞り込み"
-          placeholder="レコード絞り込み…"
-          value={quickSearch}
-          onChange={(event) => setQuickSearch(event.target.value)}
-        />
-        <span className="r3-db-status" role="status" aria-live="polite">
-          {writer.pending ? "ビュー設定を保存中…" : notice}
-        </span>
-        <button
-          type="button"
-          title="現在のビューをCSVとして書き出す"
-          onClick={() => {
-            const csv = buildDatabaseCsv(
-              display.settings.properties,
-              visible,
-              formulaColumns,
-            );
-            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.href = url;
-            const safeName = (view.name || "database").replace(/[\\/:*?"<>|]/g, "_");
-            link.download = `${safeName}.csv`;
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            URL.revokeObjectURL(url);
-            setNotice(`CSVを書き出しました（${visible.length}件）`);
-          }}
-        >
-          <Download size={14} aria-hidden="true" />
-          CSV出力
-        </button>
-        <input
-          ref={csvInputRef}
-          type="file"
-          accept=".csv,text/csv"
-          hidden
-          onChange={async (event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (!file) return;
-            setImportingCsv(true);
-            setError(null);
-            try {
-              const text = await file.text();
-              const parsed = mapCsvToRecords(text, display.settings.properties);
-              if (parsed.length === 0) {
-                setNotice("取り込めるデータ行がありませんでした。");
-                return;
-              }
-              let imported = 0;
-              for (const row of parsed) {
-                const created = await callbacks.createRecord(toCreateRecordInput(row));
-                if (created) imported++;
-              }
-              setNotice(`CSVから ${imported} 件のレコードを取り込みました`);
-            } catch (err) {
-              setError(ui.errorMessage(err));
-            } finally {
-              setImportingCsv(false);
-            }
-          }}
-        />
-        <button
-          type="button"
-          disabled={importingCsv || creating}
-          title="CSVファイルからレコードを一括取り込み"
-          onClick={() => csvInputRef.current?.click()}
-        >
-          <Upload size={14} aria-hidden="true" />
-          {importingCsv ? "取込中…" : "CSV取込"}
-        </button>
-        <button
-          type="button"
-          title="式で値を自動計算する計算列を追加"
-          onClick={() => setFormulaForm((open) => !open)}
-        >
-          fx 計算列
-        </button>
-        <button
-          type="button"
-          title="レコード同士の関連付け（リレーション）と集計（ロールアップ）列を追加"
-          onClick={() => setRelationForm((open) => !open)}
-        >
-          ↗ リレーション
-        </button>
+        {tableTools}
         <button type="button" onClick={() => setPropertyForm((open) => !open)}>
           ＋ プロパティ
         </button>
@@ -2227,6 +2307,7 @@ function EditableDatabasePresentation({
       </div>
 
       </>}
+      {hideNavigation && renderLiveTable && <div className="r3-db-toolbar">{tableTools}</div>}
       {writer.error && (
         <div className="r3-db-alert" role="alert">
           <AlertTriangle size={15} aria-hidden="true" />

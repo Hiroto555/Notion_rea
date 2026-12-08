@@ -250,18 +250,19 @@ test("rejected duplicate explains the conflict and recovery-copy preserves the e
 }) => {
   await s.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", async (event: any, request: any) => {
+      raw = ipc._invokeHandlers.get("folio:request"),
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", async (event: any, request: any) => {
       if (
         request.type === "page:commit" &&
         request.operation.command.kind === "duplicatePage"
       ) {
         const id = request.operation.command.pageId;
-        const page = (await original(event, { type: "load" })).pages.find(
+        const page = (await raw(event, { type: "load" })).pages.find(
           (p: any) => p.id === id,
         );
-        await original(event, {
+        await raw(event, {
           type: "update",
           id,
           revision: page.revision,
@@ -362,7 +363,7 @@ test("usage deltas and limits survive reopen and reject stale configuration with
   ).toHaveValue("");
 });
 
-test("quota refusal retains input, permits search and journal export, then retries the same operation", async ({
+test("quota refusal retains input, permits search and journal export, and looks up the same operation without resending", async ({
   local: s,
 }) => {
   const panel = await maintenance(s),
@@ -429,7 +430,7 @@ test("quota refusal retains input, permits search and journal export, then retri
     .getByRole("button", { name: "保存結果を確認", exact: true })
     .click();
   await expect.poll(async () => (await saveResolves()).length).toBe(1);
-  await w.getByRole("button", { name: "保存を再試行", exact: true }).click();
+  await w.getByRole("button", { name: "保存結果を確認", exact: true }).click();
   await expect.poll(async () => (await saveResolves()).length).toBe(2);
   const resolves: any[] = await saveResolves();
   expect(resolves).toHaveLength(2);
@@ -595,15 +596,18 @@ test("rich import keeps initial content in the atomic operation, checkpoint and 
   );
 });
 
-test("pre-send checkpoint failure holds import input and explicit retry creates one page with its original operation", async ({
+test("pre-send checkpoint failure retains the import and prevents a second send after the fault clears", async ({
   local: s,
 }) => {
   await s.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
     (globalThis as any).denyCheckpoint = true;
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", (event: any, request: any) => {
+    (globalThis as any).checkpointAttempts = [];
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", (event: any, request: any) => {
+      if (request.type === "recovery:write" && request.snapshot.pageOperations?.length)
+        (globalThis as any).checkpointAttempts.push(request.snapshot.pageOperations[0].operationId);
       if (
         (globalThis as any).denyCheckpoint &&
         request.type === "recovery:write" &&
@@ -623,9 +627,9 @@ test("pre-send checkpoint failure holds import input and explicit retry creates 
   await s.window
     .getByRole("button", { name: "インポート", exact: true })
     .click();
-  await expect(
-    s.window.getByRole("button", { name: "ページ作成を再試行", exact: true }),
-  ).toBeVisible();
+  const held = s.window.getByRole("status").filter({hasText: "ページ作成は未送信です"});
+  await expect(held).toContainText("入力を保持して再送を停止しました");
+  await expect(s.window.getByRole("button", {name: "ページ作成を再試行"})).toHaveCount(0);
   const operation = await s.app.evaluate(
     () => (globalThis as any).deniedOperation,
   );
@@ -647,22 +651,17 @@ test("pre-send checkpoint failure holds import input and explicit retry creates 
   await s.app.evaluate(() => {
     (globalThis as any).denyCheckpoint = false;
   });
-  await s.window
-    .getByRole("button", { name: "ページ作成を再試行", exact: true })
-    .dblclick();
-  await expect(s.window.locator(".page-title")).toHaveValue("checkpoint");
-  await saved(s);
-  const commits = await s.app.evaluate(() =>
-    (globalThis as any).localFirstRequests.filter(
-      (r: any) => r.type === "page:commit",
-    ),
-  );
-  expect(commits).toHaveLength(1);
-  expect(commits[0].operation).toEqual(operation);
-  await s.restart();
-  await expect(s.window.locator(".folio-editor strong")).toHaveText(
-    "retained input",
-  );
+  await expect(held).toBeVisible();
+  const stored = await s.window.evaluate(() => window.folio.request<any>({type: "load"}));
+  expect(stored.pages.some((p: any) => p.title === "checkpoint")).toBe(false);
+  const observed = await s.app.evaluate(() => ({
+    attempts: (globalThis as any).checkpointAttempts,
+    commits: (globalThis as any).localFirstRequests.filter((r: any) => r.type === "page:commit"),
+    retained: (globalThis as any).deniedOperation,
+  }));
+  expect(observed.attempts).toEqual([operation.operationId]);
+  expect(observed.commits).toEqual([]);
+  expect(observed.retained).toEqual(operation);
 });
 
 test("initial rich backup refusal creates no page and retains the original document for same-ID retry", async ({
@@ -688,7 +687,7 @@ test("initial rich backup refusal creates no page and retains the original docum
   await expect(
     w.getByRole("button", { name: "同じ操作で再試行", exact: true }),
   ).toBeVisible();
-  await expect(w.getByRole("alert")).toContainText("workspace-limit-exceeded");
+  await expect(w.getByRole("alert")).toContainText("結果は未確認として停止しました");
   const after = await w.evaluate(() =>
     window.folio.request<any>({ type: "load" }),
   );
@@ -707,6 +706,7 @@ test("initial rich backup refusal creates no page and retains the original docum
   await panel.getByLabel("バックアップの上限（MiB）", { exact: true }).fill("");
   await panel.getByRole("button", { name: "上限を保存", exact: true }).click();
   await expect(panel).toContainText("上限を保存しました。");
+  await w.locator(".workspace-tools[open] > summary").click();
   await w
     .getByRole("button", { name: "同じ操作で再試行", exact: true })
     .click();
@@ -782,9 +782,9 @@ test("restart recovery lists the retained page creation and retries the identica
 }) => {
   await s.app.evaluate(({ ipcMain }) => {
     const ipc = ipcMain as any,
-      original = ipc._invokeHandlers.get("folio:request");
-    ipc.removeHandler("folio:request");
-    ipc.handle("folio:request", (event: any, request: any) => {
+      original = ipc._invokeHandlers.get("folio:request:diagnostic-v1");
+    ipc.removeHandler("folio:request:diagnostic-v1");
+    ipc.handle("folio:request:diagnostic-v1", (event: any, request: any) => {
       if (request.type === "page:commit") {
         (globalThis as any).heldOperation = structuredClone(request.operation);
         throw new Error("isolated disconnect before delivery");

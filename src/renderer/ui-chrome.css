@@ -200,3 +200,8 @@
 .menu-page-layout {
   padding: 4px 8px 8px;
 }
+
+/* The newly opened page menu must receive clicks above an expanded recovery panel. */
+.topbar .menu-anchor > .dropdown {
+  z-index: 321;
+}

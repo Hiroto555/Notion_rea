@@ -53,7 +53,7 @@ async function fixture(): Promise<Fixture> {
     await expect(window.getByRole("alert")).toContainText("後続の変更を送信せず保持しています");
     // Establish a distinct pre-recovery alert so the later assertion cannot
     // accidentally accept the conflict message that already existed.
-    await window.getByRole("button", { name: "保存を再試行", exact: true }).click();
+    await expect(window.getByRole("button", {name: "保存を再試行", exact: true})).toHaveCount(0);
     await expect(window.getByRole("alert")).toContainText("安全に再試行できません");
     return { app, window, root, exports, source, stored };
   } catch (error) {
@@ -200,7 +200,7 @@ test("Page-only recovery cancellation and write failure retain original and pend
       dialog.showSaveDialog = (async () => ({ canceled: false, filePath: path })) as typeof dialog.showSaveDialog;
     }, invalid);
     await f.window.getByRole("button", { name: "退避して再読込", exact: true }).click();
-    await expect(f.window.getByRole("alert")).toContainText("ENOENT");
+    await expect(f.window.getByRole("alert")).toContainText("安全に分類できないため結果は未確認として停止しました");
     expect(existsSync(invalid)).toBe(false);
     await expect(f.window.getByLabel("ページタイトル", { exact: true })).toHaveValue("initial local title");
     await expect(f.window.locator(".folio-editor")).toContainText("initial local body");

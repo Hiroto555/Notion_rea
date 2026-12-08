@@ -574,7 +574,8 @@ test("R3 fidelity keyboard contract: search/link/record and older dialogs share 
   await expect(w.getByLabel("ページタイトル", { exact: true })).toHaveValue(
     "無題",
   );
-  await expect(templatesButton).toBeFocused();
+  // Creating a page moves focus to its title for immediate typing.
+  await expect(w.getByLabel("ページタイトル", { exact: true })).toBeFocused();
 
   // Older DialogFrame: move. The trigger is an unmounted dropdown item, so the
   // captured menu-anchor button is the focus return target.

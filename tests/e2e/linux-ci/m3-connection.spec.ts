@@ -46,6 +46,7 @@ function assertNoPlaintext(token: string) {
 }
 
 test("real Secret Service saves only ciphertext and activates publish only after restart", async () => {
+  test.skip(process.platform !== "linux", "Requires the Linux Secret Service backend");
   const credential = await issue(); server = await startOperationalServer(serverDirectory);
   await fixture.start();
   expect(await fixture.app!.evaluate(({safeStorage}) => safeStorage.getSelectedStorageBackend())).toBe("gnome_libsecret");
@@ -92,6 +93,7 @@ test("real token rotation preserves binding and disable persists over legacy env
 });
 
 test("basic_text fails closed and permits local disable without secure encryption", async () => {
+  test.skip(process.platform !== "linux", "Requires Chromium’s Linux basic_text backend");
   const credential = await issue(); server = await startOperationalServer(serverDirectory);
   await fixture.start({}, "basic");
   const dialog = await fixture.openSettings(); await fill(dialog, credential);
@@ -108,9 +110,9 @@ test("a lost configure response resolves the original request and stale CAS cann
   const credential = await issue(); server = await startOperationalServer(serverDirectory);
   await fixture.start();
   await fixture.app!.evaluate(({ipcMain}) => {
-    const original = (ipcMain as any)._invokeHandlers.get("folio:request"); let lost = false;
-    ipcMain.removeHandler("folio:request");
-    ipcMain.handle("folio:request", async (event, input) => {
+    const original = (ipcMain as any)._invokeHandlers.get("folio:request:diagnostic-v1"); let lost = false;
+    ipcMain.removeHandler("folio:request:diagnostic-v1");
+    ipcMain.handle("folio:request:diagnostic-v1", async (event, input) => {
       const result = await original(event, input);
       if (input?.type === "sync:connectionConfigure" && !lost) {lost = true; throw new Error("synthetic lost management acknowledgement");}
       return result;

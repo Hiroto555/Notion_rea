@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ArrowUpRight, RefreshCw } from "lucide-react";
 import type {
   Property,
@@ -22,7 +23,16 @@ export type RecordTableState = {
   editable?: boolean;
 };
 
+export type RecordTableExtras = {
+  selectionHeader: ReactNode;
+  columnHeaders: ReactNode;
+  selectCell: (record: RecordProjection) => ReactNode;
+  valueCells: (record: RecordProjection) => ReactNode;
+  footer: ReactNode;
+};
+
 export type ControlledRecordTableProps = {
+  extras?: RecordTableExtras;
   databasePageId: string;
   /** Parent overlays its retained drafts; this component never owns a copy. */
   records: readonly RecordProjection[];
@@ -75,7 +85,7 @@ export function ControlledRecordTable({
   onPatch,
   onDuplicate, onTrash, onOpenRecord,
   onEditingChange,
-  onResolve,
+  onResolve, extras,
 }: ControlledRecordTableProps) {
   if (
     records.some((record) => record.databasePageId !== databasePageId) ||
@@ -90,12 +100,14 @@ export function ControlledRecordTable({
         <table className="r3-table">
           <thead>
             <tr>
+              {extras?.selectionHeader}
               <th scope="col">名前</th>
               {properties.map((property) => (
                 <th scope="col" key={property.id}>
                   {property.name}
                 </th>
               ))}
+              {extras?.columnHeaders}
               <th scope="col">保存状態</th>
             </tr>
           </thead>
@@ -117,6 +129,7 @@ export function ControlledRecordTable({
                       onEditingChange?.(null);
                   }}
                 >
+                  {extras?.selectCell(record)}
                   <td>
                     <div className="r4-record-name">
                       <input
@@ -160,6 +173,7 @@ export function ControlledRecordTable({
                       />
                     </td>
                   ))}
+                  {extras?.valueCells(record)}
                   <td>
                     <div className="r4-record-status">
                       <span role="status" title={state?.error}>
@@ -183,6 +197,7 @@ export function ControlledRecordTable({
               );
             })}
           </tbody>
+          {extras?.footer}
         </table>
       </div>
       {visible.length === 0 && <p className="r3-empty">レコードがありません。</p>}

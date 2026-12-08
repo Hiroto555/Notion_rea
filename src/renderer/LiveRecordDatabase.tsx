@@ -3,9 +3,9 @@ import { Plus } from 'lucide-react';
 import type { DatabaseCallbacks, Doc, Page, RecordPatch, RecordProjection } from '../shared/types';
 import type { WorkspaceReadPort } from '../shared/app-api';
 import { DatabasePresentation } from '../database/DatabasePresentation';
-import { ControlledRecordTable, type RecordTableState } from '../database/ControlledRecordTable';
+import { ControlledRecordTable, type RecordTableExtras, type RecordTableState } from '../database/ControlledRecordTable';
 import { DatabaseSettingsPanel } from '../database/DatabaseSettingsPanel';
-import { displayOf, visibleRecords, groupedRecords } from '../database/database-ui';
+import { displayOf, visibleRecords } from '../database/database-ui';
 import { EditSessionCoordinator } from './edit-session-coordinator';
 import { DatabaseSessionCoordinator } from './database-session-coordinator';
 import { validateRecordReadSnapshot } from './record-save-coordinator';
@@ -111,7 +111,7 @@ export function LiveRecordDatabase({ databasePageId, workspace, pages, lifecycle
       return saved.projection;
     },
   };
-  const table = (visible: readonly RecordProjection[]) => <ControlledRecordTable databasePageId={databasePageId}
+  const table = (visible: readonly RecordProjection[], extras: RecordTableExtras) => <ControlledRecordTable extras={extras} databasePageId={databasePageId}
     properties={projection.settings.properties} records={visible.map((record) =>
       currentRecords.get(record.pageId) ?? record)} states={states} inputTexts={numberDrafts}
     onEditingChange={(id) => setEditing((current) => id === current?.pageId ? current : records.find((record) => record.pageId === id))}
@@ -124,6 +124,15 @@ export function LiveRecordDatabase({ databasePageId, workspace, pages, lifecycle
         sessions.scheduleFlush(id);
       } catch (error) {onError(error);}
     }} />;
+  async function addEmptyRecord() {
+    try {
+      await onCreateRecord({title: '無題', values: {}});
+    } catch (error) {
+      // The settings panel owns this operation and clears its error on resolution.
+      const state = databases.get(databasePageId)?.state;
+      if (state !== 'unknown' && state !== 'conflict' && state !== 'blocked') onError(error);
+    }
+  }
   const latestCreated = database.lastResult?.record?.pageId;
   return <section aria-label="レコード一覧" data-database-id={databasePageId}>
     <DatabaseSettingsPanel settings={projection.settings} status={database.state} error={database.error}
@@ -134,7 +143,7 @@ export function LiveRecordDatabase({ databasePageId, workspace, pages, lifecycle
         <button type="button" onClick={onOpenProperties}>プロパティを編集</button>
       }
       toolbarActions={
-        <button type="button" className="r7-new-record" onClick={() => void onCreateRecord({title: '無題', values: {}}).catch(onError)} disabled={creatingRecord || ['unknown','conflict','blocked'].includes(database.state)}><Plus size={15} />新規行</button>
+        <button type="button" className="r7-new-record" onClick={() => void addEmptyRecord()} disabled={creatingRecord || ['unknown','conflict','blocked'].includes(database.state)}><Plus size={15} />新規行</button>
       } />
     {(creatingRecord || latestCreated) && <div className="r5-database-actions">
       {creatingRecord && <p role="status">行を追加中…</p>}
@@ -143,10 +152,8 @@ export function LiveRecordDatabase({ databasePageId, workspace, pages, lifecycle
         <p>追加した行は現在のフィルター条件では表示されません。</p>}
     </div>}
     {error && <p role="alert">{error}</p>}
-    {display.view.type === 'table' ? display.view.groupBy ?
-      <div className="r5-record-groups">{groupedRecords(display).map((group) => <section key={group.key} aria-label={`グループ ${group.label || '未設定'}`}>
-        <h4>{group.label || '未設定'} <small>{group.records.length}</small></h4>{table(group.records)}</section>)}</div> : table(visibleRecords(display)) :
-      <DatabasePresentation databasePageId={databasePageId} value={{...projection, records}} callbacks={callbacks}
-        controlledViewId={projection.settings.activeViewId} recordBodies={recordBodies} hideNavigation />}
+    <DatabasePresentation databasePageId={databasePageId} value={{...projection, records}} callbacks={callbacks}
+      controlledViewId={projection.settings.activeViewId} recordBodies={recordBodies} hideNavigation
+      tableLayout={display} renderLiveTable={display.view.type === 'table' ? table : undefined} />
   </section>;
 }

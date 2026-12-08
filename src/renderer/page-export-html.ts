@@ -38,6 +38,10 @@ export function buildPrintReadyHtml(title: string, bodyHtml: string): string {
   table { border-collapse: collapse; width: 100%; margin: 14px 0; }
   th, td { border: 1px solid #d1d5db; padding: 6px 10px; text-align: left; }
   th { background: #f8fafc; }
+  ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+  li[data-type="taskItem"] { display: flex; align-items: baseline; gap: .5em; }
+  li[data-type="taskItem"] > div { min-width: 0; }
+  li[data-type="taskItem"] > div > p:first-child { margin-top: 0; }
   @media print {
     body { margin: 0; max-width: none; padding: 12mm; font-size: 11pt; }
     pre, blockquote, table { break-inside: avoid; }

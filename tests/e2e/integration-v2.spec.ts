@@ -112,10 +112,12 @@ test("integrated editor, attachment, independent database views and theme persis
     .filter({ hasText: "プロジェクト" })
     .click();
   await expect(w.locator("tbody tr")).toHaveCount(3);
-  await w.locator('[data-settings-menu-trigger="view-options"]').click();
+  if (!(await w.getByLabel("ビュー名").isVisible()))
+    await w.locator('[data-settings-menu-trigger="view-options"]').click();
   await w.getByLabel("ビュー名").fill("統合一覧");
   await w.getByLabel("ビューを追加", { exact: true }).selectOption("board");
-  await w.locator('[data-settings-menu-trigger="view-options"]').click();
+  if (!(await w.getByLabel("ビュー名").isVisible()))
+    await w.locator('[data-settings-menu-trigger="view-options"]').click();
   await w.getByLabel("ビュー名").fill("統合ボード");
   if (!(await w.getByLabel("ビュー内検索").isVisible()))
     await w.locator('[data-search-toggle="search"]').click();
@@ -141,6 +143,8 @@ test("integrated editor, attachment, independent database views and theme persis
     .locator(".page-tree-label")
     .filter({ hasText: "プロジェクト" })
     .click();
+  if (!(await r.getByLabel("ビュー名").isVisible()))
+    await r.locator('[data-settings-menu-trigger="view-options"]').click();
   await expect(r.getByLabel("ビュー名")).toHaveValue("統合ボード");
   await expect(r.getByLabel("ビュー内検索")).toHaveValue("完了");
   await r
