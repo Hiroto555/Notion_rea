@@ -44,25 +44,25 @@ export function hasCrashRecoveryInput(snapshot: CrashRecoverySnapshot): boolean 
 const id = z.string().min(1).max(500), sessionId = z.string().min(1).max(100);
 const count = z.number().int().nonnegative().safe(), seq = count.min(1);
 const recordSchema = z.object({pageId: id, databasePageId: id, revision: count, title: z.string(), icon: z.string(),
-  values: z.record(z.union([z.string(), z.boolean(), z.number().finite()])), deletedAt: z.number().nullable()}).strict();
+  values: z.record(z.string(), z.union([z.string(), z.boolean(), z.number().finite()])), deletedAt: z.number().nullable()}).strict();
 const pageSchema = z.object({id, schemaVersion: count.optional(), parentId: id.nullable(), title: z.string(),
   icon: z.string(), cover: z.string(), position: z.number().finite(), doc: z.custom((value) => isDocument(value)),
   kind: z.enum(["page", "database"]), database: z.unknown(), favorite: z.boolean(), width: z.enum(["standard", "wide"]).optional(), createdAt: z.number().finite(),
   updatedAt: z.number().finite(), revision: count, deletedAt: z.number().finite().nullable(),
   documentError: z.string().optional(), recoveredFrom: z.object({pageId: id, recoveredAt: z.number().finite()}).strict().optional()}).strict();
 const editSchema = z.lazy(() => z.object({sessionId, base: pageSchema, record: recordSchema.optional(), seq: count,
-  intents: z.array(z.object({seq, patch: z.record(z.unknown()), values: z.record(z.unknown()).optional()}).strict()).max(10000),
+  intents: z.array(z.object({seq, patch: z.record(z.string(), z.unknown()), values: z.record(z.string(), z.unknown()).optional()}).strict()).max(10000),
   operation: saveOperationSchema.optional()}).strict());
 const databaseSchema = z.lazy(() => z.object({sessionId, base: pageSchema,
   projection: z.object({revision: count, settings: databaseSettingsSchema, records: z.array(recordSchema).max(100000)}).strict(),
-  seq: count, intents: z.array(z.record(z.unknown())).max(10000), operation: databaseOperationSchema.optional()}).strict());
+  seq: count, intents: z.array(z.record(z.string(), z.unknown())).max(10000), operation: databaseOperationSchema.optional()}).strict());
 const snapshotSchema = z.lazy(() => z.object({schemaVersion: z.literal(1), pages: z.array(editSchema).max(1000), records: z.array(editSchema).max(1000),
   databases: z.array(databaseSchema).max(1000), creations: z.array(databaseOperationSchema).max(1000),
   rawDrafts: z.array(z.object({scope: z.enum(["record", "database"]), pageId: id, key: z.string().min(1).max(2000),
     value: z.string().max(100000)}).strict()).max(10000),
   unverifiedInputs: z.array(z.object({reason: z.string().min(1).max(2000),
     input: z.unknown().refine((value) => value !== undefined, "Missing unverified input")}).strict()).max(1000).optional(),
-  externalOperations: z.array(z.object({family: z.enum(["property", "migration"]), operation: z.record(z.unknown())}).strict()).max(1000),
+  externalOperations: z.array(z.object({family: z.enum(["property", "migration"]), operation: z.record(z.string(), z.unknown())}).strict()).max(1000),
   pageOperations: z.array(pageOperationSchema).max(1000).optional()}).strict());
 
 /** Reject unsupported JSON rather than letting stringify erase pending input. */

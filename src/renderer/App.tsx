@@ -1,9 +1,32 @@
 import { ErrorBoundary } from "./ErrorBoundary";
+import { filterPaletteCommands, clampPaletteIndex, type PaletteCommand } from "./command-palette";
+import { ShortcutsModal } from "./ShortcutsModal";
+import { ReadingPrefsMenu } from "./ReadingPrefsMenu";
+import { PageCoverBar } from "./PageCoverBar";
+import { loadPageCovers, savePageCovers } from "./page-covers";
+import { loadLockedPageIds, saveLockedPageIds, toggleLockedPageId } from "./page-locks";
+import {
+  applySearchFilters,
+  type SearchKindFilter,
+  type SearchSortMode,
+} from "./search-filter";
+import { PAGE_TEMPLATES } from "./page-templates";
+import { extractDocumentOutline } from "./document-outline";
+import {
+  loadReadingPreferences,
+  saveReadingPreferences,
+  type PageFontStyle,
+  type ReadingPreferences,
+} from "./reading-preferences";
+import { pushRecentPageId, resolveRecentPages } from "./recent-pages";
+import { computeDocumentStats, formatReadingTime, localStorageLabel } from "./document-stats";
 import { attachmentPayload } from "../editor/external-attachments";
 import type { AttachedFile } from "../shared/assets";
 import { SaveScheduler } from "./save-scheduler";
 import {createPortal} from "react-dom";
-import {SharedWorkbench} from "./shared/SharedWorkbench";
+const SharedWorkbench = lazy(() =>
+  import("./shared/SharedWorkbench").then((mod) => ({ default: mod.SharedWorkbench })),
+);
 import { WorkspaceConflictRecoveryPanel } from "./WorkspaceConflictRecoveryPanel";
 import { conflictRecoveryPort } from "./conflict-recovery-port";
 import { Slice } from "@tiptap/pm/model";
@@ -40,7 +63,8 @@ import {
 import type { BackupPreview, BackupRestored } from "../shared/workspace-backup";
 import { SearchResults } from "./SearchPanel";
 import { exportMarkdown, importMarkdown } from "../document-io/markdown";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Editor as CoreEditor } from "@tiptap/core";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Editor as TiptapEditor } from "@tiptap/react";
 import {
@@ -71,7 +95,7 @@ import {
   Database as DatabaseIcon,
   X,
 } from "lucide-react";
-import { Editor } from "../editor/Editor";
+import { Editor, extensions } from "../editor/Editor";
 import { syncEditorTextSelection } from "../editor/dom-selection";
 import { DialogFrame } from "./Modal";
 import { recoveryContent } from "../shared/recovery";
@@ -112,6 +136,40 @@ import { setFindHighlight } from "../editor/find-highlight";
 import { describeDocumentLink, documentLinkClickAction, normalizeWebLink, parseDocumentLink } from "./document-links";
 import { pageFindLabel, revealPageFindIndex, stepPageFind } from "./page-find";
 import { PageFindBar } from "./PageFindBar";
+import { replaceAllInEditor, replaceOneInEditor } from "../editor/find-replace";
+import {
+  WRITING_GOAL_PRESETS,
+  computeWritingGoalProgress,
+  loadWritingGoals,
+  saveWritingGoals,
+} from "./writing-goals";
+import { collectExpandableParentIds, filterSidebarTree } from "./sidebar-filter";
+import {
+  addTagToPage,
+  loadPageTags,
+  removeTagFromPage,
+  savePageTags,
+} from "./page-tags";
+import { PageTagsBar } from "./PageTagsBar";
+import {
+  computeWorkspaceInsights,
+  findUnlinkedMentions,
+} from "./workspace-insights";
+import { WorkspaceInsightsModal } from "./WorkspaceInsightsModal";
+import { buildDailyNoteDoc, dailyNoteTitle, findDailyNote } from "./daily-notes";
+import {
+  closePageTab,
+  loadOpenTabs,
+  openPageTab,
+  prunePageTabs,
+  saveOpenTabs,
+} from "./page-tabs";
+import { PageTabsBar } from "./PageTabsBar";
+import {
+  CommandPaletteFooterExtras,
+  CommandPaletteHeaderExtras,
+} from "./CommandPaletteBody";
+import { buildPrintReadyHtml } from "./page-export-html";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
 import { Database } from "../database/Database";
 import {
@@ -141,7 +199,7 @@ const icons = [
   "🔬",
 ];
 type Dialog =
-  "search" | "templates" | "trash" | "move" | "history" | "link" | null;
+  "search" | "templates" | "trash" | "move" | "history" | "link" | "shortcuts" | null;
 export function App({
   api: appApi,
   desktopCompatibility,
@@ -193,6 +251,116 @@ export function App({
   useEffect(() => {if (dialog !== "trash") setPurge(null);}, [dialog]);
   const [backupOpen, setBackupOpen] = useState(false);
   const [orderRepairOpen, setOrderRepairOpen] = useState(false);
+  const [readingPrefs, setReadingPrefs] = useState<ReadingPreferences>(() =>
+    loadReadingPreferences(),
+  );
+  const [recentPageIds, setRecentPageIds] = useState<string[]>([]);
+  const [pageCovers, setPageCovers] = useState<Record<string, string>>(() =>
+    loadPageCovers(),
+  );
+  const [lockedPageIds, setLockedPageIds] = useState<Set<string>>(() =>
+    loadLockedPageIds(),
+  );
+  const [searchKind, setSearchKind] = useState<SearchKindFilter>("all");
+  const [searchSort, setSearchSort] = useState<SearchSortMode>("relevance");
+  const batchMdInputRef = useRef<HTMLInputElement>(null);
+  const setPageCoverPreset = useCallback((pageId: string, coverId: string | null) => {
+    setPageCovers((prev) => {
+      const next = { ...prev };
+      if (coverId) next[pageId] = coverId;
+      else delete next[pageId];
+      savePageCovers(next);
+      return next;
+    });
+  }, []);
+  const togglePageLock = useCallback((pageId: string) => {
+    setLockedPageIds((prev) => {
+      const next = toggleLockedPageId(prev, pageId);
+      saveLockedPageIds(next);
+      return next;
+    });
+  }, []);
+  const [pageTags, setPageTags] = useState<Record<string, string[]>>(() =>
+    loadPageTags(),
+  );
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [openTabs, setOpenTabs] = useState<string[]>(() => loadOpenTabs());
+  useEffect(() => {
+    if (!activeId) return;
+    setOpenTabs((prev) => {
+      const next = openPageTab(prev, activeId);
+      if (next.length !== prev.length) saveOpenTabs(next);
+      return next;
+    });
+  }, [activeId]);
+  useEffect(() => {
+    if (!pages.length) return;
+    const liveIds = new Set(pages.filter((p) => !p.deletedAt).map((p) => p.id));
+    setOpenTabs((prev) => {
+      const next = prunePageTabs(prev, liveIds);
+      if (next.length !== prev.length) saveOpenTabs(next);
+      return next;
+    });
+  }, [pages]);
+  const handleCloseTab = useCallback(
+    (closingId: string) => {
+      setOpenTabs((prev) => {
+        const res = closePageTab(prev, closingId, activeId);
+        saveOpenTabs(res.tabs);
+        if (res.nextActiveId && res.nextActiveId !== activeId) {
+          select(res.nextActiveId);
+        }
+        return res.tabs;
+      });
+    },
+    [activeId],
+  );
+  const openDailyNote = useCallback(() => {
+    const existing = findDailyNote(pages);
+    if (existing) {
+      select(existing.id);
+      setNotice(`今日のデイリーノートを開きました: ${existing.title}`);
+      return;
+    }
+    void safe(() => create(null, "page", dailyNoteTitle(), buildDailyNoteDoc()));
+  }, [pages]);
+  const addPageTag = useCallback((pageId: string, rawTag: string) => {
+    setPageTags((prev) => {
+      const next = addTagToPage(prev, pageId, rawTag);
+      savePageTags(next);
+      return next;
+    });
+  }, []);
+  const removePageTag = useCallback((pageId: string, tag: string) => {
+    setPageTags((prev) => {
+      const next = removeTagFromPage(prev, pageId, tag);
+      savePageTags(next);
+      return next;
+    });
+  }, []);
+  const [sidebarFilter, setSidebarFilter] = useState("");
+  const [writingGoals, setWritingGoals] = useState<Record<string, number>>(() =>
+    loadWritingGoals(),
+  );
+  const setPageWritingGoal = useCallback((pageId: string, target: number | null) => {
+    setWritingGoals((prev) => {
+      const next = { ...prev };
+      if (target && target > 0) next[pageId] = target;
+      else delete next[pageId];
+      saveWritingGoals(next);
+      return next;
+    });
+  }, []);
+  const updateReadingPrefs = useCallback(
+    (patch: Partial<ReadingPreferences>) => {
+      setReadingPrefs((prev) => {
+        const next = { ...prev, ...patch };
+        saveReadingPreferences(next);
+        return next;
+      });
+    },
+    [],
+  );
   const [pageDrop, setPageDrop] = useState<{
     targetId: string | null;
     position: PageDropPosition;
@@ -655,6 +823,7 @@ export function App({
     const changed = activeRef.current !== id;
     activeRef.current = id;
     setActiveId(id);
+    setRecentPageIds((prev) => pushRecentPageId(prev, id));
     if (changed) {
       editor.current = null;
       editorId.current = "";
@@ -1223,12 +1392,18 @@ export function App({
       } else if (k === "]") {
         e.preventDefault();
         back(1);
+      } else if (k === "f" && e.shiftKey) {
+        e.preventDefault();
+        updateReadingPrefs({ focusMode: !readingPrefs.focusMode });
       } else if (k === "f") {
         e.preventDefault();
         setFindOpen((v) => !v);
       } else if (k === "s") {
         e.preventDefault();
         setNotice("変更は自動保存されます");
+      } else if (k === "/") {
+        e.preventDefault();
+        setDialog("shortcuts");
       }
     };
     const unload = (e: BeforeUnloadEvent) => {
@@ -1684,16 +1859,15 @@ export function App({
           ? JSON.stringify(page, null, 2)
           : format === "md"
             ? exportMarkdown(page.title, e?.getMarkdown() ?? JSON.stringify(page.database, null, 2))
-            : '<!doctype html><html lang="ja"><meta charset="utf-8"><title>' +
-              page.title.replace(/[<>&"]/g, "") +
-              "</title><body>" +
-              (e?.getHTML() ??
-                "<pre>" +
-                  JSON.stringify(page.database, null, 2)
-                    .replace(/&/g, "&amp;")
-                    .replace(/</g, "&lt;") +
-                  "</pre>") +
-              "</body></html>";
+            : buildPrintReadyHtml(
+                page.title,
+                e?.getHTML() ??
+                  "<pre>" +
+                    JSON.stringify(page.database, null, 2)
+                      .replace(/&/g, "&amp;")
+                      .replace(/</g, "&lt;") +
+                    "</pre>",
+              );
       const path = await api<string | null>({
         type: "export",
         name: page.title,
@@ -1711,8 +1885,6 @@ export function App({
         content: string;
       } | null>({ type: "import" });
       if (!file) return;
-      const { Editor: CoreEditor } = await import("@tiptap/core");
-      const { extensions } = await import("../editor/Editor");
       const imported = [".md", ".markdown"].includes(file.format)
         ? importMarkdown(file.name, file.content) : { title: file.name, body: file.content };
       if ([".md", ".markdown"].includes(file.format)) assertSupportedRichMarkdown(imported.body);
@@ -1730,6 +1902,48 @@ export function App({
       assertImportedImages(doc);
       if (!validDocument(doc)) throw new Error("未対応の本文・表を含むため取り込みを停止しました。元のファイルを保持しています。");
       await create(null, "page", imported.title, doc);
+    });
+  const importMarkdownBatch = (files: FileList | null) =>
+    safe(async () => {
+      if (!files || files.length === 0) return;
+      let importedCount = 0;
+      const failedNames: string[] = [];
+      for (const file of Array.from(files)) {
+        try {
+          const content = await file.text();
+          const baseName = file.name.replace(/\.(md|markdown)$/i, "") || "無題";
+          const imported = importMarkdown(baseName, content);
+          assertSupportedRichMarkdown(imported.body);
+          const parser = new CoreEditor({
+            extensions: extensions(),
+            content: imported.body,
+            contentType: "markdown",
+          });
+          const importedContent = freshPastedSlice(
+            new Slice(parser.state.doc.content, 0, 0),
+          ).content;
+          const doc = versionDocument(
+            parser.state.doc.copy(importedContent).toJSON() as Doc,
+          );
+          parser.destroy();
+          assertImportedImages(doc);
+          if (!validDocument(doc)) {
+            failedNames.push(file.name);
+            continue;
+          }
+          await create(null, "page", imported.title, doc);
+          importedCount++;
+        } catch {
+          failedNames.push(file.name);
+        }
+      }
+      if (failedNames.length > 0) {
+        setNotice(
+          `${importedCount}件をインポートしました（${failedNames.length}件スキップ: ${failedNames.slice(0, 3).join(", ")}）`,
+        );
+      } else if (importedCount > 0) {
+        setNotice(`${importedCount}件のMarkdownファイルをインポートしました`);
+      }
     });
   async function attachDroppedFile(file: File) {
     const owner = currentEditor();
@@ -1820,12 +2034,43 @@ export function App({
       },
     };
   }
+  const sidebarTreeFilter = useMemo(
+    () => filterSidebarTree(live, sidebarFilter),
+    [live, sidebarFilter],
+  );
+  const expandAllSidebar = useCallback(() => {
+    const next = collectExpandableParentIds(live);
+    setExpanded(next);
+    saveSetting("expanded", JSON.stringify([...next]));
+  }, [live]);
+  const collapseAllSidebar = useCallback(() => {
+    setExpanded(new Set());
+    saveSetting("expanded", JSON.stringify([]));
+  }, []);
+  const copyPageAsMarkdown = useCallback(() => {
+    if (!page) return;
+    const e = currentEditor();
+    const md = exportMarkdown(
+      page.title,
+      e?.getMarkdown() ?? JSON.stringify(page.database, null, 2),
+    );
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(md).then(
+        () => setNotice("Markdown をクリップボードにコピーしました"),
+        () => setNotice("クリップボードへのコピーに失敗しました"),
+      );
+    }
+  }, [page]);
   function tree(parentId: string | null, depth = 0): React.ReactNode {
     return pageTree
       .children(parentId)
+      .filter((p) => !sidebarTreeFilter.active || sidebarTreeFilter.visibleIds.has(p.id))
       .map((p) => {
         const has = pageTree.children(p.id).length > 0;
         const movable = pageTree.canMove(p.id);
+        const isExpanded =
+          expanded.has(p.id) ||
+          (sidebarTreeFilter.active && sidebarTreeFilter.autoExpandIds.has(p.id));
         return (
           <div
             className="page-tree-node"
@@ -1834,7 +2079,11 @@ export function App({
             data-drop-position={pageDrop?.targetId === p.id ? pageDrop.position : undefined}
           >
             <div
-              className={"page-tree-row " + (p.id === activeId ? "active" : "")}
+              className={
+                "page-tree-row " +
+                (p.id === activeId ? "active " : "") +
+                (sidebarTreeFilter.matchedIds.has(p.id) ? "filter-match" : "")
+              }
               draggable={movable}
               {...pageDropEvents(p.id)}
               onDragStart={(e) => {
@@ -1852,7 +2101,7 @@ export function App({
               <button
                 className={"tree-toggle " + (!has ? "invisible" : "")}
                 aria-label={p.title + " を展開"}
-                aria-expanded={has ? expanded.has(p.id) : undefined}
+                aria-expanded={has ? isExpanded : undefined}
                 onClick={() => {
                   const next = new Set(expanded);
                   if (next.has(p.id)) next.delete(p.id);
@@ -1861,7 +2110,7 @@ export function App({
                   saveSetting("expanded", JSON.stringify([...next]));
                 }}
               >
-                {expanded.has(p.id) ? (
+                {isExpanded ? (
                   <ChevronDown size={13} />
                 ) : (
                   <ChevronRight size={13} />
@@ -1885,7 +2134,7 @@ export function App({
                 <Plus size={13} />
               </button>
             </div>
-            {expanded.has(p.id) && (
+            {isExpanded && (
               <div className="page-tree-children">{tree(p.id, depth + 1)}</div>
             )}
           </div>
@@ -1960,81 +2209,22 @@ export function App({
         throw new Error("復旧用保存を確認してから修復してください。");
     }, (request) => api<PageOrderRepairResult>(request)));
   }
-  const headings: Doc[] = page?.documentError
+  const outlineHeadings = page?.documentError
     ? []
-    : (page?.doc?.content?.filter((n) => n.type === "heading") ?? []);
-  const templates = [
-    {
-      title: "ミーティングノート",
-      icon: "📝",
-      doc: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "アジェンダ" }],
-          },
-          {
-            type: "bulletList",
-            content: [
-              {
-                type: "listItem",
-                content: [
-                  {
-                    type: "paragraph",
-                    content: [{ type: "text", text: "今日、話し合うこと" }],
-                  },
-                ],
-              },
-            ],
-          },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "決まったこと" }],
-          },
-          { type: "paragraph" },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "次のアクション" }],
-          },
-          {
-            type: "taskList",
-            content: [
-              {
-                type: "taskItem",
-                attrs: { checked: false },
-                content: [{ type: "paragraph" }],
-              },
-            ],
-          },
-        ],
-      } as Doc,
-    },
-    {
-      title: "デイリーノート",
-      icon: "☕",
-      doc: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "今日のフォーカス" }],
-          },
-          { type: "paragraph" },
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "気づき・ふりかえり" }],
-          },
-          { type: "paragraph" },
-        ],
-      } as Doc,
-    },
-  ];
+    : extractDocumentOutline(page?.doc);
+  const recentPages = useMemo(
+    () => resolveRecentPages(recentPageIds, live, page?.id ?? null),
+    [recentPageIds, live, page?.id],
+  );
+  const isPageLocked = !!page && lockedPageIds.has(page.id);
+  const filteredResults = useMemo(
+    () =>
+      dialog === "search"
+        ? applySearchFilters(results, searchKind, searchSort)
+        : results,
+    [dialog, results, searchKind, searchSort],
+  );
+  const templates = PAGE_TEMPLATES;
   // Per-target detail rows for the save-state disclosure. Read-only: every row
   // mirrors the original Page/DB operation maps, session lanes, input drafts
   // and the recovery checkpoint status — no save, clear or send happens here.
@@ -2116,6 +2306,223 @@ export function App({
       </main>
     );
   const webLink = dialog === "link" ? normalizeWebLink(query) : null;
+  const paletteCommands: PaletteCommand[] = [
+    {
+      id: "new-page",
+      label: "新しいページを作成",
+      description: "空白ページを追加します",
+      shortcut: "⌘N",
+      keywords: ["new", "page", "create", "新規", "ページ", "作成"],
+    },
+    {
+      id: "new-database",
+      label: "新しいデータベースを作成",
+      description: "表・ボード・カレンダー・ギャラリーで管理できるDBを作成します",
+      keywords: ["new", "database", "db", "テーブル", "ボード", "データベース"],
+    },
+    {
+      id: "toggle-theme",
+      label: theme === "light" ? "ダークテーマに切り替え" : "ライトテーマに切り替え",
+      description: "外観のライト / ダークを切り替えます",
+      shortcut: "⌘⇧L",
+      keywords: ["theme", "dark", "light", "ダーク", "ライト", "テーマ"],
+    },
+    {
+      id: "toggle-sidebar",
+      label: sidebar ? "サイドバーを隠す" : "サイドバーを表示",
+      description: "左側のページツリーを表示 / 非表示にします",
+      shortcut: "⌘\\",
+      keywords: ["sidebar", "tree", "サイドバー", "ツリー"],
+    },
+    {
+      id: "toggle-inspector",
+      label: inspector ? "ページ情報を閉じる" : "ページ情報を表示",
+      description: "文字数・アウトライン・バックリンクを確認します",
+      keywords: ["inspector", "outline", "backlinks", "情報", "アウトライン", "文字数"],
+      disabled: !page,
+    },
+    {
+      id: "open-templates",
+      label: "テンプレートから作成",
+      description: "会議ノート・日次ログなどのテンプレートを選びます",
+      keywords: ["template", "templates", "テンプレート"],
+    },
+    {
+      id: "open-history",
+      label: "変更履歴を見る",
+      description: "現在のページの過去の版を確認・復元します",
+      keywords: ["history", "version", "履歴", "バージョン"],
+      disabled: !page || recordIds.has(page.id) || !!page.documentError,
+    },
+    {
+      id: "open-trash",
+      label: "ゴミ箱を開く",
+      description: "削除したページの復元または完全削除を行います",
+      keywords: ["trash", "delete", "restore", "ゴミ箱", "復元"],
+    },
+    {
+      id: "import-page",
+      label: "Markdown / HTML をインポート",
+      description: "外部ファイルから新しいページを作成します",
+      keywords: ["import", "markdown", "html", "インポート", "取り込み"],
+    },
+    {
+      id: "import-markdown-batch",
+      label: "Markdown を複数ファイル一括インポート",
+      description: "複数の .md ファイルからまとめてページを作成します",
+      keywords: ["import", "batch", "bulk", "markdown", "obsidian", "notion", "一括", "複数", "移行"],
+    },
+    {
+      id: "open-backup",
+      label: "バックアップと復元を開く",
+      description: "ワークスペースの完全バックアップ作成・復元を行います",
+      keywords: ["backup", "restore", "バックアップ", "復元"],
+    },
+    {
+      id: "open-shortcuts",
+      label: "キーボードショートカット一覧",
+      description: "操作ショートカットとMarkdown記法を確認します",
+      shortcut: "⌘/",
+      keywords: ["shortcut", "shortcuts", "keyboard", "help", "ショートカット", "ヘルプ"],
+    },
+    {
+      id: "toggle-focus",
+      label: readingPrefs.focusMode ? "集中モードを終了" : "集中モードに切り替え",
+      description: "サイドバーとインスペクタを隠して執筆に集中します",
+      shortcut: "⌘⇧F",
+      keywords: ["focus", "zen", "distraction", "集中", "執筆", "禅"],
+    },
+    {
+      id: "toggle-small-text",
+      label: readingPrefs.smallText ? "文字サイズを標準に戻す" : "小さい文字に切り替え",
+      description: "本文の文字サイズを切り替えます",
+      keywords: ["font", "small", "text", "size", "小さい文字", "文字サイズ"],
+    },
+    {
+      id: "cycle-font",
+      label: "書体を切り替え（サンセリフ / セリフ / 等幅）",
+      description: `現在: ${readingPrefs.font === "serif" ? "セリフ" : readingPrefs.font === "mono" ? "等幅" : "サンセリフ"}`,
+      keywords: ["font", "serif", "sans", "mono", "typography", "フォント", "書体", "明朝", "等幅"],
+    },
+    {
+      id: "toggle-lock",
+      label: isPageLocked ? "このページのロックを解除" : "このページをロック（誤編集防止）",
+      description: "重要な仕様書や手順書を読み取り専用にして保護します",
+      keywords: ["lock", "unlock", "readonly", "protect", "ロック", "保護", "読み取り専用"],
+      disabled: !page,
+    },
+    {
+      id: "toggle-cover",
+      label: page && pageCovers[page.id] ? "ページカバーを削除" : "グラデーションカバーを追加",
+      description: "ページ上部にNotion風のカバーバナーを表示します",
+      keywords: ["cover", "banner", "gradient", "カバー", "バナー", "装飾"],
+      disabled: !page,
+    },
+    {
+      id: "duplicate-page",
+      label: "現在のページを複製",
+      description: "開いているページのコピーを作成します",
+      keywords: ["duplicate", "copy", "clone", "複製", "コピー"],
+      disabled: !page || recordIds.has(page.id) || !!page.documentError,
+    },
+    {
+      id: "copy-markdown",
+      label: "このページを Markdown としてコピー",
+      description: "現在のページ内容をクリップボードへコピーします",
+      keywords: ["copy", "markdown", "clipboard", "コピー", "マークダウン"],
+      disabled: !page || !!page.documentError,
+    },
+    {
+      id: "toggle-favorite",
+      label: page?.favorite ? "お気に入りから外す" : "お気に入りに追加",
+      description: "サイドバー上部にピン留めします",
+      keywords: ["favorite", "star", "pin", "お気に入り", "スター", "ピン"],
+      disabled: !page,
+    },
+    {
+      id: "expand-all-tree",
+      label: "サイドバーのツリーをすべて展開",
+      description: "すべての階層ページを展開表示します",
+      keywords: ["expand", "tree", "sidebar", "展開", "すべて開く"],
+    },
+    {
+      id: "collapse-all-tree",
+      label: "サイドバーのツリーをすべて折りたたむ",
+      description: "ネストした階層ページをまとめて閉じます",
+      keywords: ["collapse", "tree", "sidebar", "折りたたむ", "すべて閉じる"],
+    },
+    {
+      id: "cycle-writing-goal",
+      label:
+        page && writingGoals[page.id]
+          ? `執筆目標を切り替え（現在 ${writingGoals[page.id].toLocaleString()}文字）`
+          : "このページの執筆文字数目標を設定",
+      description: "500 / 1,000 / 2,000 / 3,000 / 5,000文字の目標バーを切り替えます",
+      keywords: ["goal", "target", "word", "char", "count", "目標", "文字数", "執筆"],
+      disabled: !page || page.kind !== "page",
+    },
+    {
+      id: "open-insights",
+      label: "ワークスペース統計・インサイトを開く",
+      description: "総ページ数・総文字数・人気タグ・最近の更新を一覧表示します",
+      keywords: ["insights", "analytics", "stats", "dashboard", "tags", "統計", "インサイト", "タグ"],
+    },
+    {
+      id: "open-daily-note",
+      label: `今日のデイリーノートを開く（${dailyNoteTitle()}）`,
+      description: "今日の日記・タスクページを開き、未作成なら自動生成します",
+      keywords: ["daily", "journal", "today", "note", "デイリー", "日記", "今日"],
+    },
+  ];
+  const matchedPaletteCommands = dialog === "search" ? filterPaletteCommands(paletteCommands, query) : [];
+  const runPaletteCommand = (commandId: string) => {
+    setDialog(null);
+    if (commandId === "new-page") void safe(() => create());
+    else if (commandId === "new-database") openNewDatabase();
+    else if (commandId === "toggle-theme") toggleTheme();
+    else if (commandId === "toggle-sidebar") setSidebar((v) => !v);
+    else if (commandId === "toggle-inspector") setInspector((v) => !v);
+    else if (commandId === "open-templates") setDialog("templates");
+    else if (commandId === "open-history") openHistory();
+    else if (commandId === "open-trash") setDialog("trash");
+    else if (commandId === "import-page") void importPage();
+    else if (commandId === "import-markdown-batch") batchMdInputRef.current?.click();
+    else if (commandId === "open-backup") setBackupOpen(true);
+    else if (commandId === "open-shortcuts") setDialog("shortcuts");
+    else if (commandId === "toggle-focus")
+      updateReadingPrefs({ focusMode: !readingPrefs.focusMode });
+    else if (commandId === "toggle-small-text")
+      updateReadingPrefs({ smallText: !readingPrefs.smallText });
+    else if (commandId === "cycle-font") {
+      const order: PageFontStyle[] = ["sans", "serif", "mono"];
+      const next = order[(order.indexOf(readingPrefs.font) + 1) % order.length];
+      updateReadingPrefs({ font: next });
+    } else if (commandId === "toggle-lock" && page) {
+      togglePageLock(page.id);
+    } else if (commandId === "toggle-cover" && page) {
+      setPageCoverPreset(page.id, pageCovers[page.id] ? null : "aurora");
+    } else if (commandId === "duplicate-page") {
+      duplicate();
+    } else if (commandId === "copy-markdown") {
+      copyPageAsMarkdown();
+    } else if (commandId === "toggle-favorite" && page) {
+      update(page.id, { favorite: !page.favorite });
+    } else if (commandId === "expand-all-tree") {
+      expandAllSidebar();
+    } else if (commandId === "collapse-all-tree") {
+      collapseAllSidebar();
+    } else if (commandId === "cycle-writing-goal" && page) {
+      const current = writingGoals[page.id];
+      const idx = current ? WRITING_GOAL_PRESETS.indexOf(current as (typeof WRITING_GOAL_PRESETS)[number]) : -1;
+      const next = idx === -1 ? WRITING_GOAL_PRESETS[1] : idx + 1 < WRITING_GOAL_PRESETS.length ? WRITING_GOAL_PRESETS[idx + 1] : null;
+      setPageWritingGoal(page.id, next);
+      setNotice(next ? `執筆目標を ${next.toLocaleString()} 文字に設定しました` : "執筆目標を解除しました");
+    } else if (commandId === "open-insights") {
+      setInsightsOpen(true);
+    } else if (commandId === "open-daily-note") {
+      openDailyNote();
+    }
+  };
   const findEditor = findOpen && pageFind ? currentEditor() : null;
   const findTotal = findEditor ? findText(findEditor.state.doc, pageFind).length : 0;
   const findBar = (
@@ -2127,16 +2534,45 @@ export function App({
       onShow={() => stepFind(0, true)}
       onClose={closeFind}
       isComposing={() => composition.current}
+      canReplace={!isPageLocked}
+      onReplaceOne={(replacement) => {
+        const res = replaceOneInEditor(currentEditor(), pageFind, replacement, findIndex);
+        if (res.replaced) setNotice(`1件置換しました（残り ${res.remaining} 件）`);
+      }}
+      onReplaceAll={(replacement) => {
+        const res = replaceAllInEditor(currentEditor(), pageFind, replacement);
+        if (res.replaced) setNotice(`${res.replaced}件をすべて置換しました`);
+      }}
     />
   );
   return (
-    <div className="app-shell" inert={sharedOpen || workspaceBusy}>
-      {sharedOpen&&createPortal(<SharedWorkbench privatePages={pages.filter(page=>page.deletedAt===null).map(page=>({id:page.id,title:page.title,kind:recordDatabaseIdsRef.current.has(page.id)?"database" as const:recordIds.has(page.id)?"record" as const:"page" as const}))} api={appApi.shared} onClose={()=>setSharedOpen(false)} />,document.body)}
+    <div
+      className={
+        "app-shell" +
+        (readingPrefs.focusMode ? " is-focus-mode" : "") +
+        (readingPrefs.smallText ? " is-small-text" : "")
+      }
+      data-page-font={readingPrefs.font}
+      inert={sharedOpen || workspaceBusy}
+    >
+      {sharedOpen&&createPortal(<Suspense fallback={null}><SharedWorkbench privatePages={pages.filter(page=>page.deletedAt===null).map(page=>({id:page.id,title:page.title,kind:recordDatabaseIdsRef.current.has(page.id)?"database" as const:recordIds.has(page.id)?"record" as const:"page" as const}))} api={appApi.shared} onClose={()=>setSharedOpen(false)} /></Suspense>,document.body)}
       <div className="r6-recovery-status" role="status" data-recovery-state={recoveryError ? "error" : recoveryStatus?.state ?? "saved"}>
         {recoveryError || recoveryStatus?.state === "error" ? <><span>復旧用保存に失敗: {recoveryError || recoveryStatus?.error}</span><span>画面内に未保存入力を保持しています。新しい保存は確認できていません。入力の確認・救出を行ってください。</span></> :
           recoveryStatus?.state === "saving" ? "復旧用保存中" : "復旧用保存済み"}
       </div>
-      {sidebar && (
+      <input
+        ref={batchMdInputRef}
+        type="file"
+        accept=".md,.markdown,text/markdown"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = event.target.files;
+          void importMarkdownBatch(files);
+          event.target.value = "";
+        }}
+      />
+      {sidebar && !readingPrefs.focusMode && (
         <aside className="sidebar" aria-label="サイドバー">
           <div className="mac-drag" />
           <div className="workspace">
@@ -2161,7 +2597,31 @@ export function App({
             <button onClick={openNewDatabase}>
               <DatabaseIcon size={17} /><span>新しいデータベース</span>
             </button>
+            <button onClick={openDailyNote}>
+              <span>📅</span><span>今日のデイリーノート</span>
+            </button>
           </nav>
+          <div className="sidebar-filter-box">
+            <Search size={13} className="sidebar-filter-icon" />
+            <input
+              type="search"
+              className="sidebar-filter-input"
+              value={sidebarFilter}
+              onChange={(e) => setSidebarFilter(e.target.value)}
+              placeholder="ページを絞り込み…"
+              aria-label="サイドバーのページを絞り込み"
+            />
+            {sidebarFilter && (
+              <button
+                type="button"
+                className="sidebar-filter-clear"
+                onClick={() => setSidebarFilter("")}
+                aria-label="絞り込みをクリア"
+              >
+                ×
+              </button>
+            )}
+          </div>
           <div className="sidebar-scroll">
             {live.some((p) => p.favorite) && (
               <div className="sidebar-section">
@@ -2192,7 +2652,27 @@ export function App({
               <div className="section-label">
                 <span>プライベート</span>
                 <span className="section-meta">
-                  <span className="section-count">{live.length}</span>
+                  <span className="section-count">
+                    {sidebarTreeFilter.active
+                      ? `${sidebarTreeFilter.matchedIds.size}/${live.length}`
+                      : live.length}
+                  </span>
+                  <button
+                    type="button"
+                    title="すべて展開"
+                    aria-label="ツリーをすべて展開"
+                    onClick={expandAllSidebar}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    title="すべて折りたたむ"
+                    aria-label="ツリーをすべて折りたたむ"
+                    onClick={collapseAllSidebar}
+                  >
+                    −
+                  </button>
                   <button
                     aria-label="ページを追加"
                     onClick={() => safe(() => create())}
@@ -2259,6 +2739,16 @@ export function App({
         </aside>
       )}
       <main className="main-pane">
+        <PageTabsBar
+          tabs={openTabs
+            .map((id) => live.find((p) => p.id === id))
+            .filter((p): p is Page => !!p)
+            .map((p) => ({ id: p.id, title: p.title, icon: p.icon }))}
+          activeId={activeId}
+          onSelect={(id) => select(id)}
+          onClose={handleCloseTab}
+          onNewPage={() => void safe(() => create())}
+        />
         <header className="topbar">
           <div className="topbar-group topbar-nav">
             <button
@@ -2421,6 +2911,37 @@ export function App({
                   <div className="menu-section-label">表示</div>
                   <div className="menu-page-layout">
                     <PageLayoutControl value={effectivePageWidth(activeDatabase?.page ?? page)} disabled={!!page.documentError || restoringIds.has(page.id)} onChange={(width) => {if (!composition.current) update(page.id, {width});}} />
+                    <ReadingPrefsMenu
+                      prefs={readingPrefs}
+                      onChange={updateReadingPrefs}
+                      onCloseMenu={() => setMenu(false)}
+                    />
+                    <div className="reading-prefs-group">
+                      <button
+                        type="button"
+                        aria-pressed={isPageLocked}
+                        onClick={() => {
+                          togglePageLock(page.id);
+                          setMenu(false);
+                        }}
+                      >
+                        ページロック {isPageLocked ? "ON（解除）" : "OFF"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPageCoverPreset(
+                            page.id,
+                            pageCovers[page.id] ? null : "aurora",
+                          );
+                          setMenu(false);
+                        }}
+                      >
+                        {pageCovers[page.id]
+                          ? "グラデーションカバーを削除"
+                          : "グラデーションカバーを追加"}
+                      </button>
+                    </div>
                   </div>
                   <hr />
                   <div className="menu-section-label">書き出し・復旧</div>
@@ -2660,6 +3181,48 @@ export function App({
                 data-page-width={effectivePageWidth(activeDatabase?.page ?? page)}
                 data-document-error={page.documentError ? "true" : undefined}
               >
+                {!page.cover && pageCovers[page.id] && (
+                  <PageCoverBar
+                    coverId={pageCovers[page.id]}
+                    locked={isPageLocked}
+                    onSelectCover={(coverId) => setPageCoverPreset(page.id, coverId)}
+                    onRemoveCover={() => setPageCoverPreset(page.id, null)}
+                  />
+                )}
+                {isPageLocked && (
+                  <div className="page-lock-banner" role="status">
+                    <span>🔒 このページはロックされています（誤編集防止中）</span>
+                    <button
+                      type="button"
+                      onClick={() => togglePageLock(page.id)}
+                    >
+                      ロックを解除
+                    </button>
+                  </div>
+                )}
+                {page.kind === "page" && writingGoals[page.id] && (() => {
+                  const stats = computeDocumentStats(page.doc);
+                  const prog = computeWritingGoalProgress(stats.characters, writingGoals[page.id]);
+                  return (
+                    <div className={"writing-goal-bar" + (prog.completed ? " is-complete" : "")}>
+                      <div className="writing-goal-meta">
+                        <span>
+                          {prog.completed ? "目標達成！" : "執筆目標"} {prog.current.toLocaleString()} / {prog.target.toLocaleString()} 文字（{prog.percent}%）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPageWritingGoal(page.id, null)}
+                          aria-label="執筆目標を解除"
+                        >
+                          解除
+                        </button>
+                      </div>
+                      <div className="writing-goal-track">
+                        <div className="writing-goal-fill" style={{ width: `${prog.percent}%` }} />
+                      </div>
+                    </div>
+                  );
+                })()}
                 {page.cover && (
                   <div
                     className={
@@ -2809,6 +3372,16 @@ export function App({
                       body.commands.focus("start");
                     }}
                   />
+                  <PageTagsBar
+                    tags={pageTags[page.id] ?? []}
+                    locked={isPageLocked}
+                    onAddTag={(tag) => addPageTag(page.id, tag)}
+                    onRemoveTag={(tag) => removePageTag(page.id, tag)}
+                    onSelectTag={(tag) => {
+                      setSidebarFilter(tag);
+                      setSidebar(true);
+                    }}
+                  />
                   {findOpen && !recordView && !page.documentError && findBar}
                   {page.kind === "database" && page.database && !page.documentError && !recordDatabaseIdsRef.current.has(page.id) && <div className="r6-database-tools">
                     <button type="button" onClick={() => void openStructural("migration", page.id)}>旧DBをページ形式へ移行</button>
@@ -2845,7 +3418,7 @@ export function App({
                       key={pageSession(page).sessionId}
                       documentId={page.id}
                       doc={page.doc}
-                      editable={!restoringIds.has(page.id)}
+                      editable={!restoringIds.has(page.id) && !isPageLocked}
                       onChange={(doc) => update(page.id, { doc }, displayedSession?.sessionId)}
                       onError={fail}
                       onReady={(e) => {
@@ -3020,35 +3593,47 @@ export function App({
                   <dd>
                     {page.documentError
                       ? "—"
-                      : textOf(page.doc).length.toLocaleString()}
+                      : computeDocumentStats(page.doc).characters.toLocaleString()}
+                  </dd>
+                  <dt>ブロック数</dt>
+                  <dd>
+                    {page.documentError
+                      ? "—"
+                      : computeDocumentStats(page.doc).blocks.toLocaleString()}
+                  </dd>
+                  <dt>読了目安</dt>
+                  <dd>
+                    {page.documentError
+                      ? "—"
+                      : formatReadingTime(computeDocumentStats(page.doc).readingMinutes)}
                   </dd>
                   <dt>保存先</dt>
-                  <dd>このMac</dd>
+                  <dd>{localStorageLabel()}</dd>
                 </dl>
               </section>
               <section className="inspector-section">
                 <h3 className="inspector-label">アウトライン</h3>
-                {headings.length ? (
-                  headings.map((h, i) => (
+                {outlineHeadings.length ? (
+                  outlineHeadings.map((h) => (
                     <button
                       className="outline-item"
-                      key={i}
+                      key={h.index}
                       style={{
-                        paddingLeft: ((h.attrs?.level as number) || 2) * 7 - 7,
+                        paddingLeft: h.level * 7 - 7,
                       }}
-                      title={textOf(h)}
+                      title={h.text}
                       onClick={() =>
                         document
                           .querySelectorAll(
                             ".folio-editor h1,.folio-editor h2,.folio-editor h3",
                           )
-                          [i]?.scrollIntoView({
+                          [h.index]?.scrollIntoView({
                             behavior: "smooth",
                             block: "center",
                           })
                       }
                     >
-                      {textOf(h)}
+                      {h.text}
                     </button>
                   ))
                 ) : (
@@ -3056,6 +3641,33 @@ export function App({
                 )}
               </section>
               <BacklinksPanel groups={backlinks} onNavigate={navigateBacklink} />
+              {(() => {
+                const linkedIds = new Set(backlinks.map((g) => g.pageId));
+                const unlinked = findUnlinkedMentions(page, pages, linkedIds);
+                if (!unlinked.length) return null;
+                return (
+                  <section className="inspector-section">
+                    <h3 className="inspector-label">
+                      未リンクの言及 ({unlinked.length})
+                    </h3>
+                    <div className="unlinked-mentions-list">
+                      {unlinked.map((m) => (
+                        <button
+                          key={m.pageId}
+                          type="button"
+                          className="unlinked-mention-row"
+                          onClick={() => select(m.pageId)}
+                        >
+                          <strong>
+                            {m.icon} {m.title}
+                          </strong>
+                          <span>{m.snippet}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })()}
               <button className="history-link" onClick={openHistory} disabled={!page || recordIds.has(page.id) || !!page.documentError}>
                 <History size={14} aria-hidden="true" />
                 変更履歴を見る
@@ -3077,6 +3689,17 @@ export function App({
           <Check size={15} />
           {notice}
         </div>
+      )}
+      {insightsOpen && (
+        <WorkspaceInsightsModal
+          insights={computeWorkspaceInsights(pages, lockedPageIds, pageTags)}
+          onSelectPage={(id) => select(id)}
+          onSelectTag={(tag) => {
+            setSidebarFilter(tag);
+            setSidebar(true);
+          }}
+          onClose={() => setInsightsOpen(false)}
+        />
       )}
       {newDatabaseOpen && <NewDatabaseDialog title={newDatabaseTitle} onTitle={setNewDatabaseTitle}
         state={databaseCreating.current ? "saving" : databaseCreation.current?.state ?? "idle"}
@@ -3100,7 +3723,9 @@ export function App({
                     ? "変更履歴"
                     : dialog === "trash"
                       ? "ゴミ箱"
-                      : "テンプレート"
+                      : dialog === "shortcuts"
+                        ? "キーボードショートカット"
+                        : "テンプレート"
           }
           onClose={() => setDialog(null)}
           restoreFocus={restoreDialogFocus}
@@ -3131,9 +3756,8 @@ export function App({
                       return;
                     if (e.key === "ArrowDown") {
                       e.preventDefault();
-                      setSearchIndex((i) =>
-                        Math.min(i + 1, results.length - 1),
-                      );
+                      const total = dialog === "search" ? filteredResults.length + matchedPaletteCommands.length : filteredResults.length;
+                      setSearchIndex((i) => clampPaletteIndex(i + 1, total));
                     }
                     if (e.key === "ArrowUp") {
                       e.preventDefault();
@@ -3143,11 +3767,17 @@ export function App({
                       if (dialog === "link" && webLink) {
                         e.preventDefault();
                         applyWebLink(webLink);
-                      } else if (results[searchIndex]) {
+                      } else if (filteredResults[searchIndex]) {
                         e.preventDefault();
                         if (dialog === "link") {
-                          applyPageLink(results[searchIndex]);
-                        } else select(results[searchIndex].id);
+                          applyPageLink(filteredResults[searchIndex]);
+                        } else select(filteredResults[searchIndex].id);
+                      } else if (dialog === "search") {
+                        const cmd = matchedPaletteCommands[searchIndex - filteredResults.length];
+                        if (cmd) {
+                          e.preventDefault();
+                          runPaletteCommand(cmd.id);
+                        }
                       }
                     }
                   }}
@@ -3166,6 +3796,24 @@ export function App({
                   <button type="button" onClick={removeLink}>リンクを解除</button>
                 </div>
               )}
+              {dialog === "search" && (
+                <CommandPaletteHeaderExtras
+                  query={query}
+                  recentPages={recentPages}
+                  searchKind={searchKind}
+                  searchSort={searchSort}
+                  onSelectPage={(id) => select(id)}
+                  onChangeKind={(kind) => {
+                    setSearchKind(kind);
+                    setSearchIndex(0);
+                  }}
+                  onToggleSort={() =>
+                    setSearchSort((mode) =>
+                      mode === "relevance" ? "updated" : "relevance",
+                    )
+                  }
+                />
+              )}
               <div className="menu-caption">
                 {query ? "検索結果" : "すべてのページ"}
               </div>
@@ -3178,29 +3826,20 @@ export function App({
                   Webリンクを設定：{webLink}
                 </button>
               )}
-              <SearchResults results={results} query={query} searchIndex={searchIndex}
+              <SearchResults results={filteredResults} query={query} searchIndex={searchIndex}
                 onSelect={(p) => { if (dialog === "link") applyPageLink(p); else select(p.id); }} />
               {dialog === "search" && (
-                <div className="palette-actions">
-                  <button
-                    title="新しいページ (⌘N)"
-                    onClick={() => safe(() => create())}
-                  >
-                    <Plus size={14} />
-                    ページを作成
-                  </button>
-                  <button
-                    title="新しいデータベース"
-                    onClick={openNewDatabase}
-                  >
-                    <DatabaseIcon size={14} />
-                    データベース
-                  </button>
-                  <button title="テーマを切り替え (⌘⇧L)" onClick={toggleTheme}>
-                    {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
-                    テーマ
-                  </button>
-                </div>
+                <CommandPaletteFooterExtras
+                  commands={matchedPaletteCommands}
+                  resultsOffset={filteredResults.length}
+                  searchIndex={searchIndex}
+                  theme={theme}
+                  onHoverIndex={setSearchIndex}
+                  onRunCommand={runPaletteCommand}
+                  onCreatePage={() => safe(() => create())}
+                  onCreateDatabase={openNewDatabase}
+                  onToggleTheme={toggleTheme}
+                />
               )}
               <footer className="search-footer">
                 <span className="search-hint">
@@ -3225,7 +3864,9 @@ export function App({
                       ? "変更履歴"
                       : dialog === "trash"
                         ? "ゴミ箱"
-                        : "新しいページのはじまり"}
+                        : dialog === "shortcuts"
+                          ? "キーボードショートカット"
+                          : "新しいページのはじまり"}
                 </h3>
                 <button
                   className="modal-close"
@@ -3260,7 +3901,7 @@ export function App({
                     >
                       <span>{t.icon}</span>
                       <strong>{t.title}</strong>
-                      <small>考えるための、ひとつの型</small>
+                      <small>{t.description}</small>
                     </button>
                   ))}
                   <button
@@ -3332,6 +3973,7 @@ export function App({
                   )}
                 </div>
               )}
+              {dialog === "shortcuts" && <ShortcutsModal />}
               {dialog === "history" && (
                 <div className="dialog-list">
                   {versions.length ? (

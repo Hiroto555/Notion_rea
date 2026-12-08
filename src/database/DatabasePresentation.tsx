@@ -13,6 +13,7 @@ import {
   CalendarDays,
   Columns3,
   Copy,
+  Download,
   Filter,
   LayoutGrid,
   Plus,
@@ -20,6 +21,7 @@ import {
   RotateCcw,
   Table2,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import type {
@@ -49,6 +51,26 @@ import {
   updateView,
 } from "./model";
 import * as ui from "./database-ui";
+import {
+  aggregationOptionsFor,
+  buildDatabaseCsv,
+  computeColumnAggregation,
+  type ColumnAggregation,
+} from "./table-summary";
+import {
+  evaluateFormula,
+  formatFormulaResult,
+  loadFormulaColumns,
+  saveFormulaColumns,
+  type FormulaColumnDef,
+} from "./formula-engine";
+import { mapCsvToRecords, toCreateRecordInput } from "./csv-import";
+import { suggestFormulaPresets } from "./formula-presets";
+import {
+  filterRecordsByKeyword,
+  toggleSelectAllRows,
+  toggleSelectedRow,
+} from "./quick-filters";
 import { FilterBuilder } from "./FilterBuilder";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
@@ -655,7 +677,17 @@ function EditableDatabasePresentation({
     [value, writer.settings],
   );
   const view = display.view;
-  const visible = useMemo(() => ui.visibleRecords(display), [display]);
+  const [quickSearch, setQuickSearch] = useState("");
+  const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
+  const rawVisible = useMemo(() => ui.visibleRecords(display), [display]);
+  const visible = useMemo(
+    () => filterRecordsByKeyword(rawVisible, display.settings.properties, quickSearch),
+    [rawVisible, display.settings.properties, quickSearch],
+  );
+  const formulaPresets = useMemo(
+    () => suggestFormulaPresets(display.settings.properties),
+    [display.settings.properties],
+  );
   const grouped = useMemo(() => ui.groupedRecords(display), [display]);
   const boardGroups = useMemo(() => ui.boardGroups(display), [display]);
   const calendarProperty = useMemo(
@@ -674,6 +706,17 @@ function EditableDatabasePresentation({
   const [propertyType, setPropertyType] = useState<Property["type"]>("text");
   const [propertyOptions, setPropertyOptions] = useState("低,中,高");
   const [newViewType, setNewViewType] = useState<DatabaseViewType>("table");
+  const [aggregations, setAggregations] = useState<
+    Record<string, ColumnAggregation>
+  >({});
+  const [formulaColumns, setFormulaColumns] = useState<FormulaColumnDef[]>(() =>
+    loadFormulaColumns(databaseId),
+  );
+  const [formulaForm, setFormulaForm] = useState(false);
+  const [formulaName, setFormulaName] = useState("");
+  const [formulaExpr, setFormulaExpr] = useState("");
+  const [importingCsv, setImportingCsv] = useState(false);
+  const csvInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [failedEdits, setFailedEdits] = useState<
@@ -1229,10 +1272,42 @@ function EditableDatabasePresentation({
       <table className="r3-table">
         <thead>
           <tr>
+            <th scope="col" className="r3-select-col">
+              <input
+                type="checkbox"
+                aria-label="表示中のレコードをすべて選択"
+                checked={rows.length > 0 && rows.every((r) => selectedRowIds.has(r.pageId))}
+                onChange={() =>
+                  setSelectedRowIds((prev) =>
+                    toggleSelectAllRows(
+                      prev,
+                      rows.map((r) => r.pageId),
+                    ),
+                  )
+                }
+              />
+            </th>
             <th scope="col">Aa 名前</th>
             {display.settings.properties.map((property) => (
               <th scope="col" key={property.id}>
                 {property.name}
+              </th>
+            ))}
+            {formulaColumns.map((fc) => (
+              <th scope="col" key={fc.id} className="r3-formula-th" title={fc.expression}>
+                <span className="r3-formula-badge">fx</span> {fc.name}
+                <button
+                  type="button"
+                  className="r3-formula-remove"
+                  aria-label={`計算列 ${fc.name} を削除`}
+                  onClick={() => {
+                    const next = formulaColumns.filter((item) => item.id !== fc.id);
+                    setFormulaColumns(next);
+                    saveFormulaColumns(databaseId, next);
+                  }}
+                >
+                  ×
+                </button>
               </th>
             ))}
             <th scope="col" aria-label="操作" />
@@ -1240,7 +1315,21 @@ function EditableDatabasePresentation({
         </thead>
         <tbody>
           {rows.map((record) => (
-            <tr key={keyPrefix + record.pageId} data-record-id={record.pageId}>
+            <tr
+              key={keyPrefix + record.pageId}
+              data-record-id={record.pageId}
+              className={selectedRowIds.has(record.pageId) ? "is-selected" : undefined}
+            >
+              <td className="r3-select-col">
+                <input
+                  type="checkbox"
+                  aria-label={`選択 ${ui.recordTitle(record)}`}
+                  checked={selectedRowIds.has(record.pageId)}
+                  onChange={() =>
+                    setSelectedRowIds((prev) => toggleSelectedRow(prev, record.pageId))
+                  }
+                />
+              </td>
               <td className="r3-cell-title">
                 <input
                   aria-label={"レコード名 " + ui.recordTitle(record)}
@@ -1292,6 +1381,22 @@ function EditableDatabasePresentation({
                   />
                 </td>
               ))}
+              {formulaColumns.map((fc) => {
+                const evaluated = evaluateFormula(
+                  fc.expression,
+                  display.settings.properties,
+                  record,
+                );
+                return (
+                  <td
+                    key={fc.id}
+                    className={"r3-formula-cell" + (evaluated.ok ? "" : " is-error")}
+                    title={fc.expression}
+                  >
+                    {formatFormulaResult(evaluated)}
+                  </td>
+                );
+              })}
               <td className="r3-row-actions">
                 <button
                   type="button"
@@ -1325,6 +1430,52 @@ function EditableDatabasePresentation({
             </tr>
           ))}
         </tbody>
+        {rows.length > 0 && (
+          <tfoot className="r3-table-summary">
+            <tr>
+              <td className="r3-select-col" />
+              <td>
+                <span className="r3-summary-count">{rows.length} 件</span>
+              </td>
+              {display.settings.properties.map((property) => {
+                const mode = aggregations[property.id] ?? "none";
+                const result = computeColumnAggregation(rows, property, mode);
+                return (
+                  <td key={property.id}>
+                    <div className="r3-summary-cell">
+                      <select
+                        className="r3-summary-select"
+                        aria-label={`${property.name} の集計`}
+                        value={mode}
+                        onChange={(event) =>
+                          setAggregations((prev) => ({
+                            ...prev,
+                            [property.id]: event.target.value as ColumnAggregation,
+                          }))
+                        }
+                      >
+                        {aggregationOptionsFor(property.type).map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {result && (
+                        <span className="r3-summary-value">{result}</span>
+                      )}
+                    </div>
+                  </td>
+                );
+              })}
+              {formulaColumns.map((fc) => (
+                <td key={fc.id} className="r3-formula-footer">
+                  fx
+                </td>
+              ))}
+              <td />
+            </tr>
+          </tfoot>
+        )}
       </table>
       {!rows.length && (
         <p className="r3-empty">条件に一致するアイテムがありません。</p>
@@ -1686,9 +1837,89 @@ function EditableDatabasePresentation({
           <option value="desc">降順</option>
         </select>
         <span className="r3-toolbar-spacer" />
+        <input
+          type="search"
+          className="r3-quick-search"
+          aria-label="レコードをキーワードで絞り込み"
+          placeholder="レコード絞り込み…"
+          value={quickSearch}
+          onChange={(event) => setQuickSearch(event.target.value)}
+        />
         <span className="r3-db-status" role="status" aria-live="polite">
           {writer.pending ? "ビュー設定を保存中…" : notice}
         </span>
+        <button
+          type="button"
+          title="現在のビューをCSVとして書き出す"
+          onClick={() => {
+            const csv = buildDatabaseCsv(
+              display.settings.properties,
+              visible,
+              formulaColumns,
+            );
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            const safeName = (view.name || "database").replace(/[\\/:*?"<>|]/g, "_");
+            link.download = `${safeName}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+            setNotice(`CSVを書き出しました（${visible.length}件）`);
+          }}
+        >
+          <Download size={14} aria-hidden="true" />
+          CSV出力
+        </button>
+        <input
+          ref={csvInputRef}
+          type="file"
+          accept=".csv,text/csv"
+          hidden
+          onChange={async (event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            setImportingCsv(true);
+            setError(null);
+            try {
+              const text = await file.text();
+              const parsed = mapCsvToRecords(text, display.settings.properties);
+              if (parsed.length === 0) {
+                setNotice("取り込めるデータ行がありませんでした。");
+                return;
+              }
+              let imported = 0;
+              for (const row of parsed) {
+                const created = await callbacks.createRecord(toCreateRecordInput(row));
+                if (created) imported++;
+              }
+              setNotice(`CSVから ${imported} 件のレコードを取り込みました`);
+            } catch (err) {
+              setError(ui.errorMessage(err));
+            } finally {
+              setImportingCsv(false);
+            }
+          }}
+        />
+        <button
+          type="button"
+          disabled={importingCsv || creating}
+          title="CSVファイルからレコードを一括取り込み"
+          onClick={() => csvInputRef.current?.click()}
+        >
+          <Upload size={14} aria-hidden="true" />
+          {importingCsv ? "取込中…" : "CSV取込"}
+        </button>
+        <button
+          type="button"
+          title="式で値を自動計算する計算列を追加"
+          onClick={() => setFormulaForm((open) => !open)}
+        >
+          fx 計算列
+        </button>
         <button type="button" onClick={() => setPropertyForm((open) => !open)}>
           ＋ プロパティ
         </button>
@@ -1997,6 +2228,121 @@ function EditableDatabasePresentation({
             キャンセル
           </button>
         </form>
+      )}
+      {formulaForm && (
+        <form
+          className="r3-property-form r3-formula-form"
+          aria-label="計算列を追加"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = formulaName.trim();
+            const expression = formulaExpr.trim();
+            if (!name || !expression) return;
+            const next = [
+              ...formulaColumns,
+              { id: "fx_" + newId(), name, expression },
+            ];
+            setFormulaColumns(next);
+            saveFormulaColumns(databaseId, next);
+            setFormulaName("");
+            setFormulaExpr("");
+            setFormulaForm(false);
+            setNotice(`計算列「${name}」を追加しました`);
+          }}
+        >
+          <input
+            aria-label="計算列の名前"
+            placeholder="列名（例: 税込合計）"
+            value={formulaName}
+            onChange={(event) => setFormulaName(event.target.value)}
+            required
+          />
+          <input
+            aria-label="計算式"
+            className="r3-formula-expr-input"
+            placeholder='式（例: prop("単価") * prop("数量") * 1.1）'
+            value={formulaExpr}
+            onChange={(event) => setFormulaExpr(event.target.value)}
+            required
+          />
+          <button type="submit" className="r3-primary">
+            追加
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFormulaForm(false);
+              setFormulaName("");
+              setFormulaExpr("");
+            }}
+          >
+            キャンセル
+          </button>
+          <div className="r3-formula-presets">
+            <span className="r3-formula-presets-label">プリセット:</span>
+            {formulaPresets.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="r3-formula-preset-chip"
+                onClick={() => {
+                  setFormulaName(preset.name);
+                  setFormulaExpr(preset.expression);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </form>
+      )}
+      {selectedRowIds.size > 0 && (
+        <div className="r3-bulk-bar" role="region" aria-label="選択レコードの一括操作">
+          <strong>{selectedRowIds.size} 件選択中</strong>
+          <button
+            type="button"
+            onClick={() => {
+              const selectedRows = visible.filter((r) => selectedRowIds.has(r.pageId));
+              const csv = buildDatabaseCsv(
+                display.settings.properties,
+                selectedRows,
+                formulaColumns,
+              );
+              const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `${(view.name || "database").replace(/[\\/:*?"<>|]/g, "_")}-selected.csv`;
+              document.body.appendChild(link);
+              link.click();
+              link.remove();
+              URL.revokeObjectURL(url);
+              setNotice(`選択した ${selectedRows.length} 件をCSV出力しました`);
+            }}
+          >
+            選択行をCSV出力
+          </button>
+          <button
+            type="button"
+            className="r3-bulk-danger"
+            onClick={async () => {
+              const targets = visible.filter((r) => selectedRowIds.has(r.pageId));
+              for (const rec of targets) {
+                await callbacks.trashRecord(rec.pageId, rec.revision);
+              }
+              setSelectedRowIds(new Set());
+              setNotice(`${targets.length} 件をゴミ箱へ移動しました`);
+            }}
+          >
+            選択行をゴミ箱へ
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedRowIds(new Set())}
+          >
+            選択解除
+          </button>
+        </div>
       )}
 
       <div

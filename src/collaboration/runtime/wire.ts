@@ -122,10 +122,10 @@ const legacyCommands = [
 ] as const;
 const richCommands = [
   z.object({kind: z.literal("inline.patch"), blockId: id, sourceHash: z.string().regex(/^[a-f0-9]{64}$/), from: counter, to: counter, content: z.array(node)}).strict(),
-  z.object({kind: z.literal("inline.mark"), blockId: id, sourceHash: z.string().regex(/^[a-f0-9]{64}$/), from: counter, to: counter, markType: id, mark: z.object({type: id, attrs: z.record(z.unknown()).optional()}).strict().nullable()}).strict(),
+  z.object({kind: z.literal("inline.mark"), blockId: id, sourceHash: z.string().regex(/^[a-f0-9]{64}$/), from: counter, to: counter, markType: id, mark: z.object({type: id, attrs: z.record(z.string(), z.unknown()).optional()}).strict().nullable()}).strict(),
   z.object({kind: z.literal("block.frame"), parentId: id.nullable(), beforeIds: z.array(id).min(1).max(1000), after: z.array(node).min(1).max(1000), retainIds: z.array(id).min(1).max(1000)}).strict(),
   z.object({ kind: z.literal("inline"), blockId: id, before: z.array(node), after: z.array(node) }).strict(),
-  z.object({ kind: z.literal("block.format"), blockId: id, beforeType: id, beforeAttrs: z.record(z.unknown()), type: id, attrs: z.record(z.unknown()) }).strict(),
+  z.object({ kind: z.literal("block.format"), blockId: id, beforeType: id, beforeAttrs: z.record(z.string(), z.unknown()), type: id, attrs: z.record(z.string(), z.unknown()) }).strict(),
 ] as const;
 const [textCommand, ...structuralCommands] = legacyCommands;
 export const editorAtomSchema = z.discriminatedUnion("kind", [...structuralCommands, ...richCommands]);

@@ -60,6 +60,10 @@ import {
   topSiblingRange,
 } from "./blocks";
 import {
+  applyBlockShortcut,
+  resolveBlockShortcutEvent,
+} from "./block-shortcuts";
+import {
   blockHandleClass,
   caretCueVisible,
   caretTargetAt,
@@ -75,8 +79,28 @@ type Command = {
   name: string;
   hint: string;
   key: string;
-  run: (chain: ChainedCommands) => ChainedCommands;
+  run: (chain: ChainedCommands, editor?: TiptapEditor) => ChainedCommands;
 };
+function formatLocalIsoDate(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+function formatLocalDateTime(date = new Date()): string {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${formatLocalIsoDate(date)} ${hh}:${mm}`;
+}
+function activeCodeBlockText(editor: TiptapEditor | null): string | null {
+  if (!editor || !editor.isActive("codeBlock")) return null;
+  const { $from } = editor.state.selection;
+  for (let depth = $from.depth; depth >= 0; depth--) {
+    const node = $from.node(depth);
+    if (node.type.name === "codeBlock") return node.textContent;
+  }
+  return null;
+}
 const commands: Command[] = [
   {name: "簡易表", hint: "本文に3行・3列の表を追加", key: "table 表", run: chain => chain.insertSimpleTable()},
   {name: "コールアウト", hint: "メモ・ヒント・注意を目立たせる", key: "callout メモ 注意", run: chain => chain.setCallout()},
@@ -133,6 +157,203 @@ const commands: Command[] = [
     hint: "Divider",
     key: "divider hr",
     run: (chain) => chain.setHorizontalRule(),
+  },
+  {
+    name: "今日の日付",
+    hint: "YYYY-MM-DD を挿入",
+    key: "today date 今日 日付",
+    run: (chain) => chain.insertContent(formatLocalIsoDate()),
+  },
+  {
+    name: "現在日時",
+    hint: "YYYY-MM-DD HH:mm を挿入",
+    key: "now time datetime 現在 日時 時刻",
+    run: (chain) => chain.insertContent(formatLocalDateTime()),
+  },
+  {
+    name: "ヒント（コールアウト）",
+    hint: "Tip トーンのコールアウト",
+    key: "tip hint callout ヒント",
+    run: (chain) => chain.setCallout("tip"),
+  },
+  {
+    name: "注意（コールアウト）",
+    hint: "Warning トーンのコールアウト",
+    key: "warning warn alert callout 注意 警告",
+    run: (chain) => chain.setCallout("warning"),
+  },
+  {
+    name: "議事録テンプレート",
+    hint: "日時・参加者・決定事項・To-do を挿入",
+    key: "meeting minutes notes template 議事録 会議 テンプレート",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 2 },
+          content: [{ type: "text", text: `議事録 (${formatLocalIsoDate()})` }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "参加者: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "議題: " }] }] },
+          ],
+        },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "決定事項" }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "" }] }] },
+          ],
+        },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "アクションアイテム" }],
+        },
+        {
+          type: "taskList",
+          content: [
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "" }] }] },
+          ],
+        },
+      ]),
+  },
+  {
+    name: "意思決定ログ (ADR)",
+    hint: "背景・選択肢・結論の雛形を挿入",
+    key: "decision adr log template 意思決定 決定 ログ",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "callout",
+          attrs: { tone: "note" },
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: `決定 (${formatLocalIsoDate()}): ` }] },
+          ],
+        },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "背景・課題" }],
+        },
+        { type: "paragraph" },
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "検討した選択肢と結論" }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "案A: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "案B: " }] }] },
+          ],
+        },
+      ]),
+  },
+  {
+    name: "目次を挿入 (/toc)",
+    hint: "現在のページの見出しから目次リストを生成",
+    key: "toc table of contents outline index 目次 アウトライン 見出し",
+    run: (chain, editor) => {
+      const headings: { level: number; text: string }[] = [];
+      editor?.state.doc.descendants((node) => {
+        if (node.type.name === "heading") {
+          const text = node.textContent.trim();
+          if (text) {
+            headings.push({
+              level: Number(node.attrs?.level ?? 1),
+              text,
+            });
+          }
+        }
+        return true;
+      });
+      if (!headings.length) {
+        return chain.insertContent({
+          type: "callout",
+          attrs: { tone: "note" },
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "目次: 見出し (H1〜H3) を追加してから /toc を実行してください。" }],
+            },
+          ],
+        });
+      }
+      return chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: "目次" }],
+        },
+        {
+          type: "bulletList",
+          content: headings.map((h) => ({
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  {
+                    type: "text",
+                    text: `${"  ".repeat(Math.max(0, h.level - 1))}${h.text}`,
+                  },
+                ],
+              },
+            ],
+          })),
+        },
+      ]);
+    },
+  },
+  {
+    name: "バグレポート雛形",
+    hint: "再現手順・期待動作・実際の動作を挿入",
+    key: "bug issue report template バグ 障害 レポート",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: `バグレポート (${formatLocalIsoDate()})` }],
+        },
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "事象: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "再現手順: " }] }] },
+            { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "期待する動作 / 実際の動作: " }] }] },
+          ],
+        },
+      ]),
+  },
+  {
+    name: "1on1 メモ雛形",
+    hint: "トピック・相談・次回アクションを挿入",
+    key: "1on1 meeting coaching template ワンオンワン 面談",
+    run: (chain) =>
+      chain.insertContent([
+        {
+          type: "heading",
+          attrs: { level: 3 },
+          content: [{ type: "text", text: `1on1 (${formatLocalIsoDate()})` }],
+        },
+        {
+          type: "taskList",
+          content: [
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "最近のハイライト / よかったこと" }] }] },
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "困っていること・相談" }] }] },
+            { type: "taskItem", attrs: { checked: false }, content: [{ type: "paragraph", content: [{ type: "text", text: "次回までのアクション" }] }] },
+          ],
+        },
+      ]),
   },
 ];
 function matchingCommands(query: string) {
@@ -262,7 +483,7 @@ export function Editor({
     const range = { from: s.from, to: s.to };
     // Check the whole transform first: a command that cannot run must not
     // delete the user's query. Query removal and conversion share one tr.
-    if (!c.run(e.can().chain().deleteRange(range)).run()) {
+    if (!c.run(e.can().chain().deleteRange(range), e).run()) {
       onError("この位置ではそのブロックへ変換できません。");
       return;
     }
@@ -274,7 +495,7 @@ export function Editor({
         return true;
       })
       .deleteRange(range);
-    c.run(chain).run();
+    c.run(chain, e).run();
     // Keep later typing out of the conversion's Undo event as well.
     e.view.dispatch(closeHistory(e.state.tr));
     slashRef.current = null;
@@ -308,7 +529,40 @@ export function Editor({
         if (event.defaultPrevented || composing(event)) return false;
         if(shared&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="z"){event.preventDefault();if(event.shiftKey)shared.onRedo();else shared.onUndo();return true;}
         const s = slashRef.current;
-        if (!s) return false;
+        if (!s) {
+          if (editable && !shared && editor) {
+            const action = resolveBlockShortcutEvent(event);
+            if (action) {
+              const currentContent = ((editor.getJSON() as Doc).content ?? []) as Doc[];
+              const activeIndex = view.state.selection.$from.index(0);
+              const result = applyBlockShortcut(currentContent, activeIndex, action);
+              if (result.changed) {
+                event.preventDefault();
+                const next = editor.schema.nodeFromJSON({
+                  type: "doc",
+                  content: result.content,
+                });
+                const tr = closeHistory(view.state.tr).replaceWith(
+                  0,
+                  view.state.doc.content.size,
+                  next.content,
+                );
+                let pos = 0;
+                const targetIdx = Math.max(
+                  0,
+                  Math.min(next.childCount - 1, result.nextIndex),
+                );
+                next.forEach((_node, offset, index) => {
+                  if (index === targetIdx) pos = offset;
+                });
+                tr.setSelection(Selection.near(tr.doc.resolve(pos + 1)));
+                view.dispatch(tr);
+                return true;
+              }
+            }
+          }
+          return false;
+        }
         const list = matchingCommands(s.query);
         if (event.key === "Escape") {
           // Slash owns Escape first; keep the close from reaching the page.
@@ -993,6 +1247,9 @@ export function Editor({
       }
     }
   }
+  const [codeCopied, setCodeCopied] = useState(false);
+  const codeCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (codeCopyTimer.current) clearTimeout(codeCopyTimer.current); }, []);
   const codeLanguage = useEditorState({editor, selector: ({editor: current}) =>
     current?.isActive("codeBlock") ? String(current.getAttributes("codeBlock").language ?? "") : null});
   if (!editor) return null;
@@ -1020,7 +1277,7 @@ export function Editor({
   const filtered = matchingCommands(slash?.query ?? "");
   return (
     <div ref={root} className="editor-root">
-      {codeLanguage != null && <label className="code-block-language">コードの言語
+      {codeLanguage != null && <div className="code-block-toolbar"><label className="code-block-language">コードの言語
         <select value={codeLanguage} disabled={!editable} onChange={event => {
           if (!invalid.current && editor.isEditable && !editor.view.composing && editor.isActive("codeBlock"))
             editor.chain().focus().updateAttributes("codeBlock", {language: event.target.value || null}).run();
@@ -1029,7 +1286,16 @@ export function Editor({
           {codeLanguage && !codeLanguages.includes(codeLanguage) && <option>{codeLanguage}</option>}
           {codeLanguages.map(language => <option key={language}>{language}</option>)}
         </select>
-      </label>}
+      </label>
+      <button type="button" className="code-block-copy" onClick={() => {
+        const text = activeCodeBlockText(editor);
+        if (text == null || !navigator.clipboard?.writeText) return;
+        void navigator.clipboard.writeText(text).then(() => {
+          setCodeCopied(true);
+          if (codeCopyTimer.current) clearTimeout(codeCopyTimer.current);
+          codeCopyTimer.current = setTimeout(() => setCodeCopied(false), 1500);
+        }).catch(() => {});
+      }}>{codeCopied ? "コピー済み" : "コードをコピー"}</button></div>}
       <details
         ref={editMenu}
         className="editor-edit"

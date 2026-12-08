@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -122,8 +123,8 @@ describe("cache release file primitive", () => {
     expect(readFileSync(original, "utf8")).toBe("Xayload");
     expect(existsSync(trashPath(root, operationId))).toBe(false);
 
-    unlinkSync(original);
-    writePartial(root, name, "payload");
+    const replacement = writePartial(root, `${name}.replacement`, "payload");
+    renameSync(replacement, original);
     expectStale(() => trashReleaseFile(root, name, operationId, pin));
     expect(readFileSync(original, "utf8")).toBe("payload");
     expect(existsSync(trashPath(root, operationId))).toBe(false);

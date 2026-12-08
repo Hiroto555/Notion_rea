@@ -604,7 +604,10 @@ if (startupError) {
             throw new Error("履歴復元にはレコードの所属確認が必要です。");
         }
         if (req.type === "openExternal") {
-          await shell.openExternal(req.url);
+          const parsed = new URL(req.url);
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+            throw new Error("許可されていないURLスキームです");
+          await shell.openExternal(parsed.toString());
           return true;
         }
         if (isPrivateRecoveryRequest(req)) return handlePrivateRecoveryRequest(req, {
@@ -791,6 +794,7 @@ if (startupError) {
           if (details.isMainFrame && !details.isSameDocument) {rendererGeneration++; storage.resetTickets();}
         });
         win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        win.webContents.on("will-attach-webview", (event) => event.preventDefault());
         // Structural changes reload this exact trusted renderer after clearing its
         // durable journal. All other renderer-initiated navigation stays blocked.
         win.webContents.on("will-navigate", (event, target) => {if (target !== url) event.preventDefault();});
