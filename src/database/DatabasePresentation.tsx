@@ -1361,7 +1361,7 @@ function EditableDatabasePresentation({
     const rows = layoutRows.map(
       (record) => liveRecords.get(record.pageId) ?? record,
     );
-    const selectable = tree?.selectable ?? rows;
+    const selectable = tree ? rows.filter(record => !tree.branches.get(record.pageId)?.context) : rows;
     const extras: RecordTableExtras = {
       ...(tree ? {hierarchy: {branches: tree.branches, toggle: filtered ? undefined : collapsed.toggle, expand: collapsed.expand}} : {}),
       selectionHeader: (
@@ -1608,16 +1608,16 @@ function EditableDatabasePresentation({
           })}
         </>
       ),
-      footer: rows.length > 0 && (
+      footer: selectable.length > 0 && (
         <tfoot className="r3-table-summary">
           <tr>
             <td className="r3-select-col" />
             <td>
-              <span className="r3-summary-count">{rows.length} 件</span>
+              <span className="r3-summary-count">{selectable.length} 件</span>
             </td>
             {display.settings.properties.map((property) => {
               const mode = aggregations[property.id] ?? "none";
-              const result = computeColumnAggregation(rows, property, mode);
+              const result = computeColumnAggregation(selectable, property, mode);
               return (
                 <td key={property.id}>
                   <div className="r3-summary-cell">
