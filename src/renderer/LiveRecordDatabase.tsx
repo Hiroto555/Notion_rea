@@ -12,11 +12,14 @@ import { validateRecordReadSnapshot } from './record-save-coordinator';
 import './r5-database.css';
 
 /** The App owns settings, creation operations, record sessions and raw inputs. */
-export function LiveRecordDatabase({ databasePageId, workspace, pages, lifecycle, databases, sessions, numberDrafts, onNumberDraft,
+export function LiveRecordDatabase({ databasePageId, workspace, pages, snapshotRecords, registeredDatabaseIds, onOpenRelatedItem, lifecycle, databases, sessions, numberDrafts, onNumberDraft,
   filterInputTexts, onFilterInputTextChange, creatingRecord, onCreateRecord, onOpenRecord, onOpenProperties, onError }: {
   databasePageId: string;
   workspace: WorkspaceReadPort;
   pages: ReadonlyMap<string, Page>;
+  snapshotRecords: ReadonlyMap<string, RecordProjection>;
+  registeredDatabaseIds: ReadonlySet<string>;
+  onOpenRelatedItem: (id: string) => void;
   lifecycle: Pick<DatabaseCallbacks, 'trashRecord' | 'duplicateRecord' | 'restoreRecord'>;
   databases: DatabaseSessionCoordinator;
   sessions: EditSessionCoordinator;
@@ -155,8 +158,18 @@ export function LiveRecordDatabase({ databasePageId, workspace, pages, lifecycle
     <DatabasePresentation databasePageId={databasePageId} value={{...projection, records}} callbacks={callbacks}
       controlledViewId={projection.settings.activeViewId} recordBodies={recordBodies} hideNavigation
       tableLayout={display} renderLiveTable={display.view.type === 'table' ? table : undefined}
-      externalRelatedItems={[...pages.values()]
-        .filter((p) => !p.deletedAt && p.id !== databasePageId)
-        .map((p) => ({ id: p.id, title: p.title || '無題', icon: p.icon }))} />
+      onOpenRelatedItem={onOpenRelatedItem}
+      externalPropertyGroups={[...registeredDatabaseIds].flatMap(id => {
+        const owner = pages.get(id);
+        if (id === databasePageId || !owner?.database || owner.deletedAt || owner.documentError) return [];
+        return [{ id, name: owner.title, properties: owner.database.properties }];
+      })}
+      externalRelatedItems={[...pages.values()].flatMap(page => {
+        if (page.deletedAt || page.documentError || page.id === databasePageId || currentRecords.has(page.id)) return [];
+        const record = sessions.get(page.id)?.record ?? snapshotRecords.get(page.id);
+        if (record && (record.deletedAt || pages.get(record.databasePageId)?.deletedAt)) return [];
+        return [{ id: page.id, title: (record?.title ?? page.title) || '無題', icon: record?.icon ?? page.icon,
+          databasePageId: record?.databasePageId, values: record?.values }];
+      })} />
   </section>;
 }

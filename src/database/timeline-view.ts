@@ -12,6 +12,7 @@ export interface TimelineModel {
   dateProperty: Property | null;
   startDate: string;
   days: string[];
+  daysPerTick: number;
   todayIndex: number;
   bars: TimelineBar[];
   undated: RecordProjection[];
@@ -60,6 +61,7 @@ export function buildTimelineModel(
       dateProperty: null,
       startDate: formatUtcDate(todayUtc),
       days: [],
+      daysPerTick: 1,
       todayIndex: -1,
       bars: [],
       undated: [...rows],
@@ -86,18 +88,19 @@ export function buildTimelineModel(
     if (entry.date > maxDate) maxDate = entry.date;
   }
 
-  // Pad 2 days before min and ensure at least 14 days span (capped at 90 days)
+  // Keep the full date range while bounding the number of rendered ticks.
   const start = new Date(minDate.getTime() - 2 * 86_400_000);
   const rawSpan = Math.max(14, diffDays(start, maxDate) + 4);
-  const totalDays = Math.min(90, rawSpan);
+  const daysPerTick = Math.ceil(rawSpan / 90);
+  const ticks = Math.ceil(rawSpan / daysPerTick);
 
   const days: string[] = [];
-  for (let i = 0; i < totalDays; i++) {
-    days.push(formatUtcDate(new Date(start.getTime() + i * 86_400_000)));
+  for (let i = 0; i < ticks; i++) {
+    days.push(formatUtcDate(new Date(start.getTime() + i * daysPerTick * 86_400_000)));
   }
 
   const todayStr = formatUtcDate(todayUtc);
-  const todayIndex = days.indexOf(todayStr);
+  const todayIndex = Math.floor(diffDays(start, todayUtc) / daysPerTick);
 
   const bars: TimelineBar[] = dated
     .map(({ row, date, dateStr }) => ({
@@ -105,7 +108,7 @@ export function buildTimelineModel(
       title: row.title || "無題",
       icon: row.icon || "📄",
       dateStr,
-      dayOffset: Math.max(0, Math.min(totalDays - 1, diffDays(start, date))),
+      dayOffset: diffDays(start, date),
     }))
     .sort((a, b) => a.dayOffset - b.dayOffset);
 
@@ -113,6 +116,7 @@ export function buildTimelineModel(
     dateProperty,
     startDate: days[0] ?? todayStr,
     days,
+    daysPerTick,
     todayIndex,
     bars,
     undated,

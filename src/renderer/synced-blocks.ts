@@ -26,23 +26,28 @@ export function buildSyncedBlockNode(block: SyncedBlock): Doc {
   };
 }
 
-function nodeContainsMarker(node: Doc, marker: string): boolean {
-  if (node.text?.includes(marker)) return true;
-  if (!node.content) return false;
-  return node.content.some((child) => nodeContainsMarker(child, marker));
+function replaceSyncedCallout(node: Doc, block: SyncedBlock): Doc | undefined {
+  const header = node.content?.[0];
+  const text = header?.content?.map(part => part.text ?? "").join("");
+  if (header?.type !== "paragraph" || !text?.endsWith(syncedBlockMarker(block.id))) return;
+  const replacement = buildSyncedBlockNode(block);
+  return { ...node, content: replacement.content?.map((paragraph, index) => {
+    const previous = node.content?.[index];
+    return previous?.type === "paragraph" && previous.attrs ? { ...paragraph, attrs: previous.attrs } : paragraph;
+  }) };
 }
 
 export function propagateSyncedBlockToDoc(
   doc: Doc,
   block: SyncedBlock,
 ): { doc: Doc; updated: boolean } {
-  const marker = syncedBlockMarker(block.id);
   let updated = false;
 
   const walk = (node: Doc): Doc => {
-    if (node.type === "callout" && nodeContainsMarker(node, marker)) {
+    const replacement = node.type === "callout" && replaceSyncedCallout(node, block);
+    if (replacement) {
       updated = true;
-      return buildSyncedBlockNode(block);
+      return replacement;
     }
     if (!node.content) return node;
     let childChanged = false;

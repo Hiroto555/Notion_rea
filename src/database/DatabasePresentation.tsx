@@ -127,6 +127,8 @@ export type DatabasePresentationComponentProps = DatabasePresentationProps & {
   recordBodies?: Readonly<Record<string, Doc | undefined>>;
   /** Optional cross-DB / workspace pages & records available for Relations & Rollups. */
   externalRelatedItems?: readonly RelatedItem[];
+  externalPropertyGroups?: readonly { id: string; name: string; properties: readonly Property[] }[];
+  onOpenRelatedItem?: (id: string) => void;
 };
 
 type SettingsWriter = {
@@ -683,6 +685,7 @@ function ReadOnlyDatabasePresentation({
 
 function EditableDatabasePresentation({
   hideNavigation = false, recordBodies, renderLiveTable, tableLayout, externalRelatedItems = [],
+  externalPropertyGroups = [], onOpenRelatedItem,
   value,
   callbacks,
   databasePageId,
@@ -744,6 +747,10 @@ function EditableDatabasePresentation({
   const [rollupRelId, setRollupRelId] = useState("");
   const [rollupPropKey, setRollupPropKey] = useState("title");
   const [rollupAgg, setRollupAgg] = useState<RollupAggregation>("count");
+  const externalRollupProperties = externalPropertyGroups.flatMap(group => group.properties.map(property => ({
+    key: JSON.stringify([group.id, property.id]), label: group.name + " · " + property.name,
+    databaseId: group.id, propertyId: property.id,
+  })));
   const updateRelationConfig = useCallback(
     (updater: (prev: DatabaseRelationConfig) => DatabaseRelationConfig) => {
       setRelationConfig((prev) => {
@@ -1472,7 +1479,10 @@ function EditableDatabasePresentation({
                       <button
                         type="button"
                         className="r3-relation-chip-open"
-                        onClick={() => callbacks.openRecord(target.id)}
+                        onClick={() => {
+                          if (!localIdSet.has(target.id) && onOpenRelatedItem) onOpenRelatedItem(target.id);
+                          else callbacks.openRecord(target.id);
+                        }}
                       >
                         {target.title}
                       </button>
@@ -2548,6 +2558,7 @@ function EditableDatabasePresentation({
                 const name = rollupName.trim();
                 const relId = rollupRelId || relationConfig.relations[0]?.id;
                 if (!name || !relId) return;
+                const externalProperty = externalRollupProperties.find(p => p.key === rollupPropKey);
                 updateRelationConfig((prev) => ({
                   ...prev,
                   rollups: [
@@ -2556,7 +2567,8 @@ function EditableDatabasePresentation({
                       id: "ru_" + newId(),
                       name,
                       relationColumnId: relId,
-                      propertyKey: rollupPropKey,
+                      propertyKey: externalProperty?.propertyId ?? rollupPropKey,
+                      ...(externalProperty && { propertyDatabaseId: externalProperty.databaseId }),
                       aggregation: rollupAgg,
                     },
                   ],
@@ -2594,6 +2606,7 @@ function EditableDatabasePresentation({
                     {p.name}
                   </option>
                 ))}
+                {externalRollupProperties.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
               </select>
               <select
                 aria-label="集計方法"
@@ -2741,6 +2754,7 @@ function EditableDatabasePresentation({
               <strong>
                 タイムライン
                 {tm.dateProperty ? `（基準日: ${tm.dateProperty.name}）` : ""}
+                {tm.daysPerTick > 1 && ` · 1目盛り${tm.daysPerTick}日` }
               </strong>
               <button
                 type="button"
@@ -2793,7 +2807,7 @@ function EditableDatabasePresentation({
                           type="button"
                           className="r3-timeline-bar"
                           style={{
-                            left: `${(bar.dayOffset / Math.max(1, tm.days.length)) * 100}%`,
+                            left: `${(bar.dayOffset / (tm.days.length * tm.daysPerTick)) * 100}%`,
                           }}
                           title={`${bar.title} (${bar.dateStr})`}
                           onClick={() => callbacks.openRecord(bar.pageId)}

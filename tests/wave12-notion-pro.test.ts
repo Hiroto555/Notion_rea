@@ -75,6 +75,19 @@ describe("Wave 12: Timeline view & Smart cell detection", () => {
     expect(model.bars[1].dayOffset - model.bars[0].dayOffset).toBe(5);
   });
 
+  it("keeps distant bars on their calendar date when the axis changes scale", () => {
+    const distant = { ...rows[1], values: { p_date: "2027-04-17" } };
+    const model = buildTimelineModel([rows[0], distant], props, "p_date", new Date("2026-12-08T00:00:00Z"));
+    expect(model.days.length).toBeLessThanOrEqual(90);
+    expect(model.daysPerTick).toBeGreaterThan(1);
+    for (const bar of model.bars) {
+      const tick = Math.floor(bar.dayOffset / model.daysPerTick);
+      const day = new Date(model.days[tick]);
+      day.setUTCDate(day.getUTCDate() + bar.dayOffset % model.daysPerTick);
+      expect(day.toISOString().slice(0, 10)).toBe(bar.dateStr);
+    }
+  });
+
   it("detects URL, email, and comma-separated multi-select tokens", () => {
     expect(detectSmartTextMeta("https://example.com/docs")).toEqual({
       kind: "url",
@@ -136,6 +149,20 @@ describe("Wave 12: Synced blocks & multi-column doc validation", () => {
     expect(JSON.stringify(propagated.doc)).toContain("更新後のメモ");
 
     expect(deleteSyncedBlock(updated.blocks, created.saved.id)).toHaveLength(0);
+  });
+
+  it("updates just the marked callout inside another callout and retains its block identity", () => {
+    const block = { id: "footer", name: "共通注記", content: "原文", updatedAt: 0 };
+    const inner = buildSyncedBlockNode(block);
+    inner.attrs = { ...inner.attrs, id: "linked-callout" };
+    const outer: Doc = { type: "callout", attrs: { id: "outer", tone: "tip" }, content: [
+      { type: "paragraph", content: [{ type: "text", text: "この説明を保持" }] }, inner,
+    ] };
+    const updated = propagateSyncedBlockToDoc(outer, { ...block, content: "改訂" });
+    expect(updated.doc.attrs).toEqual(outer.attrs);
+    expect(updated.doc.content?.[0]).toEqual(outer.content?.[0]);
+    expect(updated.doc.content?.[1].attrs).toEqual(inner.attrs);
+    expect(updated.doc.content?.[1].content?.[1].content?.[0].text).toBe("改訂");
   });
 
   it("validates /2col and /3col multi-column table nodes against documentSchema", () => {

@@ -49,6 +49,9 @@
 .r4-record-table .r4-record-status span {
   flex: 1;
 }
+.r4-record-table tr[data-save-state="saved"] .r4-record-status span {
+  white-space: nowrap;
+}
 .r4-record-table .r4-record-status button {
   flex-shrink: 0;
   padding: 4px 6px;
