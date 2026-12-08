@@ -64,11 +64,19 @@ export function purgeTrash(store: Store, id?: string, expected?: {id: string; re
       if (recordParentColumn(store.db) !== "NULL") {
         const children = store.db.prepare(`SELECT page_id FROM record_memberships
           WHERE parent_record_id IN ${selection} AND page_id NOT IN ${selection}`).all(ids, ids);
+        const advanceTrashRevision = has("record_database_trash_members") ? store.db.prepare(`
+          UPDATE record_database_trash_members SET deleted_revision=?
+          WHERE page_id=? AND deleted_revision=?
+            AND database_page_id=(SELECT database_page_id FROM record_memberships WHERE page_id=?)
+            AND database_page_id IN (SELECT database_page_id FROM record_database_trash_batches WHERE deleted_at=?)
+        `) : null;
         for (const {page_id} of children) {
           const page = store.get(String(page_id));
           if (page.documentError || !Number.isSafeInteger(page.revision + 1))
             throw new Error("子レコードの状態を確認できないため、完全削除を中止しました。");
           store.write({ ...page, revision: page.revision + 1, updatedAt: Date.now() });
+          if (page.deletedAt !== null)
+            advanceTrashRevision?.run(page.revision + 1, page.id, page.revision, page.id, page.deletedAt);
         }
         store.db.prepare(`UPDATE record_memberships SET parent_record_id=NULL WHERE parent_record_id IN ${selection}`).run(ids);
       }

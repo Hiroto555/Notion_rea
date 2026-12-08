@@ -121,6 +121,19 @@ it("verifies and restores real SQLite backups and checks hierarchy through reope
   expect(() => createFullBackup(store.db, dir, join(dir, "broken"))).toThrow(/循環/);
 });
 
+it("restores a trashed database after permanently deleting only a parent record", () => {
+  const {store, owner, parent, child, records} = fixture();
+  const lifecycle = new RecordLifecycle(store);
+  records.reparent(child.pageId, owner.id, child.revision, parent.pageId);
+  lifecycle.trashDatabase(owner.id, owner.revision);
+  expect(purgeTrash(store, parent.pageId)).toEqual([parent.pageId]);
+  expect(lifecycle.restoreDatabase(owner.id, owner.revision + 1).deletedAt).toBeNull();
+  expect(records.projectionsForDatabase(owner.id)).toEqual([
+    expect.objectContaining({pageId: child.pageId, revision: 4, deletedAt: null}),
+  ]);
+  expect(records.projection(child.pageId).parentRecordId).toBeUndefined();
+});
+
 it("reads legacy checkpoints and rejects cyclic, foreign, or mislabeled hierarchy checkpoints", () => {
   const {store, owner, parent, child, records, addDatabase} = fixture();
   const foreign = records.create(addDatabase("Foreign DB").id, "Foreign", {});
