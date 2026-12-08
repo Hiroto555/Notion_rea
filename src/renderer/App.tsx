@@ -174,6 +174,27 @@ import {
   CommandPaletteHeaderExtras,
 } from "./CommandPaletteBody";
 import { buildPrintReadyHtml } from "./page-export-html";
+import {
+  addPageComment,
+  countOpenComments,
+  deletePageComment,
+  loadPageComments,
+  replyToPageComment,
+  savePageComments,
+  toggleResolvePageComment,
+  type PageCommentsMap,
+} from "./page-comments";
+import { PageCommentsPanel } from "./PageCommentsPanel";
+import {
+  buildSyncedBlockNode,
+  deleteSyncedBlock,
+  loadSyncedBlocks,
+  propagateSyncedBlockToDoc,
+  saveSyncedBlocks,
+  upsertSyncedBlock,
+  type SyncedBlock,
+} from "./synced-blocks";
+import { SyncedBlocksPanel } from "./SyncedBlocksPanel";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
 import { Database } from "../database/Database";
 import {
@@ -287,6 +308,57 @@ export function App({
   const [pageTags, setPageTags] = useState<Record<string, string[]>>(() =>
     loadPageTags(),
   );
+  const [pageComments, setPageComments] = useState<PageCommentsMap>(() =>
+    loadPageComments(),
+  );
+  const [syncedBlocks, setSyncedBlocks] = useState<SyncedBlock[]>(() =>
+    loadSyncedBlocks(),
+  );
+  const updateComments = useCallback(
+    (updater: (prev: PageCommentsMap) => PageCommentsMap) => {
+      setPageComments((prev) => {
+        const next = updater(prev);
+        savePageComments(next);
+        return next;
+      });
+    },
+    [],
+  );
+  const handleSaveAndSyncBlock = useCallback(
+    (input: { id?: string; name: string; content: string }) => {
+      let savedBlock: SyncedBlock | null = null;
+      setSyncedBlocks((prev) => {
+        const res = upsertSyncedBlock(prev, input);
+        savedBlock = res.saved;
+        saveSyncedBlocks(res.blocks);
+        return res.blocks;
+      });
+      if (!savedBlock) return;
+      const target = savedBlock as SyncedBlock;
+      let syncedCount = 0;
+      for (const p of pages) {
+        if (p.deletedAt || p.kind !== "page" || p.documentError) continue;
+        const res = propagateSyncedBlockToDoc(p.doc, target);
+        if (res.updated) {
+          syncedCount++;
+          update(p.id, { doc: res.doc });
+        }
+      }
+      setNotice(
+        syncedCount > 0
+          ? `同期ブロック「${target.name}」を ${syncedCount} ページへ反映しました`
+          : `同期ブロック「${target.name}」を保存しました`,
+      );
+    },
+    [pages],
+  );
+  const handleDeleteSyncedBlock = useCallback((id: string) => {
+    setSyncedBlocks((prev) => {
+      const next = deleteSyncedBlock(prev, id);
+      saveSyncedBlocks(next);
+      return next;
+    });
+  }, []);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [openTabs, setOpenTabs] = useState<string[]>(() => loadOpenTabs());
   useEffect(() => {
@@ -1886,7 +1958,7 @@ export function App({
     setIconMenu(false);
     setIconDraft("");
   }
-  const exportPage = (format: "md" | "html" | "json") =>
+  const exportPage = (format: "md" | "html" | "json" | "pdf") =>
     safe(async () => {
       if (!page) return;
       if (page.documentError && format !== "json")
@@ -2907,7 +2979,11 @@ export function App({
             <button
               aria-label="ページ情報"
               aria-pressed={inspector}
-              title="ページ情報"
+              title={
+                countOpenComments(pageComments, page?.id) > 0
+                  ? `ページ情報（未解決コメント ${countOpenComments(pageComments, page?.id)} 件）`
+                  : "ページ情報"
+              }
               onClick={() => setInspector((v) => !v)}
             >
               <PanelRight size={17} />
@@ -3012,6 +3088,10 @@ export function App({
                   <button onClick={() => exportPage("html")}>
                     <Download size={15} />
                     HTMLを書き出す
+                  </button>
+                  <button onClick={() => exportPage("pdf")} disabled={!!page.documentError}>
+                    <Download size={15} />
+                    PDFを書き出す
                   </button>
                   <button onClick={() => exportPage("json")}>
                     <Download size={15} />
@@ -3685,6 +3765,50 @@ export function App({
                 )}
               </section>
               <BacklinksPanel groups={backlinks} onNavigate={navigateBacklink} />
+              {page && (
+                <section className="inspector-section">
+                  <PageCommentsPanel
+                    comments={pageComments[page.id] ?? []}
+                    onAdd={(body) => {
+                      const sel = currentEditor()?.state.selection;
+                      const quote =
+                        sel && !sel.empty
+                          ? currentEditor()?.state.doc.textBetween(sel.from, sel.to, " ")
+                          : undefined;
+                      updateComments((prev) =>
+                        addPageComment(prev, page.id, body, quote),
+                      );
+                    }}
+                    onReply={(commentId, body) =>
+                      updateComments((prev) =>
+                        replyToPageComment(prev, page.id, commentId, body),
+                      )
+                    }
+                    onToggleResolve={(commentId) =>
+                      updateComments((prev) =>
+                        toggleResolvePageComment(prev, page.id, commentId),
+                      )
+                    }
+                    onDelete={(commentId) =>
+                      updateComments((prev) =>
+                        deletePageComment(prev, page.id, commentId),
+                      )
+                    }
+                  />
+                </section>
+              )}
+              <SyncedBlocksPanel
+                blocks={syncedBlocks}
+                canInsert={!!page && page.kind === "page" && !isPageLocked && !recordIds.has(page.id)}
+                onSaveAndSync={handleSaveAndSyncBlock}
+                onInsert={(block) => {
+                  const ed = currentEditor();
+                  if (!ed || !page || isPageLocked) return;
+                  ed.chain().focus().insertContent(buildSyncedBlockNode(block)).run();
+                  setNotice(`同期ブロック「${block.name}」を挿入しました`);
+                }}
+                onDelete={handleDeleteSyncedBlock}
+              />
               {(() => {
                 const linkedIds = new Set(backlinks.map((g) => g.pageId));
                 const unlinked = findUnlinkedMentions(page, pages, linkedIds);

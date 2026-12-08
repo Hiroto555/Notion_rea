@@ -1026,3 +1026,123 @@
   color: var(--ink);
   font-size: 12px;
 }
+
+.r3-property-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.r3-smart-link {
+  font-size: 10px;
+  color: var(--accent-strong);
+  text-decoration: none;
+  align-self: flex-start;
+}
+
+.r3-smart-link:hover {
+  text-decoration: underline;
+}
+
+.r3-smart-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.r3-smart-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.r3-timeline {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--surface);
+}
+
+.r3-timeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.r3-timeline-scroll {
+  overflow-x: auto;
+}
+
+.r3-timeline-grid {
+  display: grid;
+  row-gap: 4px;
+  align-items: center;
+  min-width: 640px;
+}
+
+.r3-timeline-corner,
+.r3-timeline-day {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+  padding: 3px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.r3-timeline-day.is-today {
+  color: var(--accent-strong);
+  font-weight: 700;
+  background: var(--accent-soft);
+  border-radius: 4px;
+}
+
+.r3-timeline-row-group {
+  display: contents;
+}
+
+.r3-timeline-label {
+  text-align: left;
+  font-size: 11px;
+  padding: 4px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.r3-timeline-track {
+  position: relative;
+  height: 24px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.r3-timeline-bar {
+  position: absolute;
+  top: 2px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.r3-timeline-undated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}

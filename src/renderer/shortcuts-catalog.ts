@@ -54,6 +54,7 @@ export const KEYBOARD_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: ["/meeting"], label: "議事録・意思決定(/decision)・バグ(/bug)・1on1(/1on1)雛形" },
       { keys: ["/callout"], label: "コールアウト（メモ・ヒント/tip・注意/warning）を挿入" },
       { keys: ["/table"], label: "簡易表を挿入" },
+      { keys: ["/2col"], label: "2カラム（/3col で3カラム）段組みを挿入" },
       { keys: ["# "], label: "見出し 1（## / ### で見出し 2・3）" },
       { keys: ["- "], label: "箇条書きリスト" },
       { keys: ["[] "], label: "To-do チェックリスト" },

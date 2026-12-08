@@ -154,6 +154,9 @@ export function LiveRecordDatabase({ databasePageId, workspace, pages, lifecycle
     {error && <p role="alert">{error}</p>}
     <DatabasePresentation databasePageId={databasePageId} value={{...projection, records}} callbacks={callbacks}
       controlledViewId={projection.settings.activeViewId} recordBodies={recordBodies} hideNavigation
-      tableLayout={display} renderLiveTable={display.view.type === 'table' ? table : undefined} />
+      tableLayout={display} renderLiveTable={display.view.type === 'table' ? table : undefined}
+      externalRelatedItems={[...pages.values()]
+        .filter((p) => !p.deletedAt && p.id !== databasePageId)
+        .map((p) => ({ id: p.id, title: p.title || '無題', icon: p.icon }))} />
   </section>;
 }
