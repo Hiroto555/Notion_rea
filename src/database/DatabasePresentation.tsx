@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CalendarDays,
+  ChartNoAxesColumn,
   Columns3,
   Copy,
   Download,
@@ -41,6 +42,7 @@ import type {
   RecordProjection,
 } from "../shared/types";
 import {
+  VIEW_TYPES,
   VIEW_TYPE_LABELS,
   addView,
   deleteView,
@@ -49,6 +51,7 @@ import {
   monthDays,
   moveView,
   newId,
+  observedViewField,
   setActiveView,
   updateView,
 } from "./model";
@@ -87,6 +90,7 @@ import {
 } from "./relation-rollup";
 import { buildTimelineModel } from "./timeline-view";
 import { FilterBuilder } from "./FilterBuilder";
+import { DatabaseChart, DatabaseChartControls } from "./DatabaseChart";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
 import "./database.css";
@@ -97,13 +101,8 @@ const VIEW_ICONS = {
   board: Columns3,
   calendar: CalendarDays,
   gallery: LayoutGrid,
+  chart: ChartNoAxesColumn,
 } as const;
-const VIEW_TYPES: readonly DatabaseViewType[] = [
-  "table",
-  "board",
-  "calendar",
-  "gallery",
-];
 
 export type DatabasePresentationComponentProps = DatabasePresentationProps & {
   /**
@@ -201,7 +200,7 @@ function applySettingsIntent(
         );
       for (const key of Object.keys(intent.patch)) {
         const before = (intent.base as Record<string, unknown>)[key];
-        const now = (current as unknown as Record<string, unknown>)[key];
+        const now = observedViewField(current, key);
         if (!sameJson(before, now))
           throw new Error(
             "同じビュー設定が他の変更で更新されました。再読み込みしてから再試行してください。",
@@ -585,16 +584,15 @@ function ReadOnlyDatabasePresentation({
       {!rows.length && <p className="r3-empty">条件に一致するアイテムがありません。</p>}
     </div>
   );
-  const grouped = ui.groupedRecords(display);
-  const tableView = display.view.groupBy ? (
-    <div className="r3-groups">{grouped.map((group) => (
+  const tableView = () => display.view.groupBy ? (
+    <div className="r3-groups">{ui.groupedRecords(display).map((group) => (
       <section className="r3-group" key={group.key}>
         <h4>{group.label || "グループ"} <small>{group.records.length}</small></h4>
         {table(group.records)}
       </section>
     ))}</div>
   ) : table(visible);
-  const boardView = ui.boardConfig(display) ? (
+  const boardView = () => ui.boardConfig(display) ? (
     <div className="r3-board">{ui.boardGroups(display).map((group) => (
       <section className="r3-board-column" key={group.key}
         aria-label={"グループ " + (group.label || "未設定")}>
@@ -604,19 +602,19 @@ function ReadOnlyDatabasePresentation({
       </section>
     ))}</div>
   ) : <p className="r3-empty">セレクト型のプロパティがありません。</p>;
-  const galleryView = display.view.groupBy ? (
-    <div className="r3-groups">{grouped.map((group) => (
+  const galleryView = () => display.view.groupBy ? (
+    <div className="r3-groups">{ui.groupedRecords(display).map((group) => (
       <section className="r3-group" key={group.key}>
         <h4>{group.label || "グループ"} <small>{group.records.length}</small></h4>
         <div className="r3-gallery">{group.records.map((record) => card(record))}</div>
       </section>
     ))}</div>
   ) : <div className="r3-gallery">{visible.map((record) => card(record))}</div>;
-  const dateProperty = ui.calendarProperty(display);
-  const undatedCount = dateProperty
-    ? ui.undatedRecords(display, dateProperty.id).length
-    : 0;
-  const calendarView = dateProperty ? (
+  const calendarView = () => {
+    const dateProperty = ui.calendarProperty(display);
+    if (!dateProperty) return <p className="r3-empty">日付型のプロパティがありません。</p>;
+    const undatedCount = ui.undatedRecords(display, dateProperty.id).length;
+    return (
     <>
       <div className="r3-month-nav">
         <p
@@ -649,10 +647,13 @@ function ReadOnlyDatabasePresentation({
         ))}
       </div>
     </>
-  ) : <p className="r3-empty">日付型のプロパティがありません。</p>;
-  const content = display.view.type === "table" ? tableView :
-    display.view.type === "board" ? boardView :
-    display.view.type === "gallery" ? galleryView : calendarView;
+    );
+  };
+  const content = display.view.type === "table" ? tableView() :
+    display.view.type === "board" ? boardView() :
+    display.view.type === "gallery" ? galleryView() :
+    display.view.type === "chart" ? <DatabaseChart key={display.view.id}
+      settings={display.view.chart} properties={display.settings.properties} rows={visible} /> : calendarView();
 
   return (
     <section className={"r3-db " + className} aria-label="データベース"
@@ -1961,7 +1962,9 @@ function EditableDatabasePresentation({
         ? board()
         : view.type === "gallery"
           ? gallery()
-          : calendar();
+          : view.type === "chart"
+            ? <DatabaseChart key={view.id} settings={view.chart} properties={display.settings.properties} rows={visible} />
+            : calendar();
 
   const panelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -2346,6 +2349,12 @@ function EditableDatabasePresentation({
           ＋ ビュー
         </button>
       </div>
+
+      {view.type === "chart" && <DatabaseChartControls
+        settings={view.chart}
+        properties={display.settings.properties}
+        onChange={(chart) => applyViewPatch({ chart })}
+      />}
 
       </>}
       {hideNavigation && renderLiveTable && <div className="r3-db-toolbar">{tableTools}</div>}

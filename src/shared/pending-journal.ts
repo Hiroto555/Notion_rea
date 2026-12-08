@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { PendingEdits } from "../renderer/pending-edits";
 import { fileFits } from "./limits";
+import { databaseChartSchema } from "./database-chart";
 import { requestSchema, type PagePatch, type RecordPatch, type DatabaseSettings, type FilterValue } from "./types";
 
 /** A manual inspection record, not a backup or an automatically replayable file.
@@ -11,7 +12,7 @@ const VERSION = 1 as const;
 const id = z.string().min(1).max(500);
 const generation = z.number().int().positive().safe();
 const revision = z.number().int().nonnegative().safe();
-const viewType = z.enum(["table", "board", "calendar", "gallery"]);
+const viewType = z.enum(["table", "board", "calendar", "gallery", "chart"]);
 const direction = z.enum(["asc", "desc"]);
 const value = z.union([z.string(), z.boolean(), z.number().finite()]);
 const operators = z.enum([
@@ -40,7 +41,7 @@ const sort = z.object({ id, propertyId: id, direction }).strict();
 const groupBy = z.object({ propertyId: id, direction }).strict().nullable();
 const viewFields = {
   name: z.string().max(200), type: viewType, filterText: z.string().max(10_000),
-  filter, sorts: z.array(sort).max(50), groupBy,
+  filter, sorts: z.array(sort).max(50), groupBy, chart: databaseChartSchema.nullable().optional(),
 };
 const view = z.object({ id, ...viewFields }).strict();
 const partialView = z.object(viewFields).partial().strict();

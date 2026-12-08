@@ -121,6 +121,7 @@ function hasOnlyKnownFields(value: unknown): boolean {
         "filter",
         "sorts",
         "groupBy",
+        "chart",
       ]) &&
       filterKnown(v.filter) &&
       (v.sorts === undefined ||

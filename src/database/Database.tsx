@@ -4,6 +4,7 @@ import {
   Table2,
   Columns3,
   CalendarDays,
+  ChartNoAxesColumn,
   LayoutGrid,
   Plus,
   Trash2,
@@ -40,6 +41,7 @@ import {
   updateView,
 } from "./model";
 import { FilterBuilder } from "./FilterBuilder";
+import { DatabaseChart } from "./DatabaseChart";
 import { SettingsMenu } from "./settings-menu/SettingsMenu";
 import { summarizeView } from "./settings-menu/summaries";
 import { searchDisclosureAction } from "./DatabaseSettingsPanel";
@@ -62,6 +64,7 @@ const VIEW_ICONS = {
   board: Columns3,
   calendar: CalendarDays,
   gallery: LayoutGrid,
+  chart: ChartNoAxesColumn,
 } as const;
 const VIEW_TYPES: readonly DatabaseViewType[] = [
   "table",
@@ -645,6 +648,7 @@ export function Database({
                       })
                     }
                   >
+                    {view.type === "chart" && <option value="chart" disabled>{VIEW_TYPE_LABELS.chart}</option>}
                     {VIEW_TYPES.map((type) => (
                       <option key={type} value={type}>
                         {VIEW_TYPE_LABELS[type]}
@@ -852,6 +856,8 @@ export function Database({
         </div>
       )}
 
+      {view.type === "chart" && <DatabaseChart key={view.id}
+        settings={view.chart} properties={value.properties} rows={rows} />}
       {view.type === "table" &&
         (view.groupBy ? (
           <div className="db-groups">

@@ -26,6 +26,7 @@ import type {
 import type { SettingsIntent } from "../renderer/settings-intent";
 import { composing } from "../shared/keyboard";
 import { FilterBuilder } from "./FilterBuilder";
+import { DatabaseChartControls } from "./DatabaseChart";
 import { VIEW_TYPES, VIEW_TYPE_LABELS, newId } from "./model";
 import {
   createViewIntent,
@@ -308,6 +309,12 @@ export function DatabaseSettingsPanel({
               </label>
             </div>
           </div>
+
+          {view.type === "chart" && <DatabaseChartControls
+            settings={view.chart}
+            properties={settings.properties}
+            onChange={(chart) => patch({ chart })}
+          />}
 
           <div className="r7-condition-row">
             <button
