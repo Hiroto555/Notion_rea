@@ -24,11 +24,12 @@ import type {
   LegacyMigrationPreview,
   LegacyMigrationResult,
 } from "../shared/legacy-migration-operation";
-import type {
-  PropertyChange,
-  PropertyOperation,
-  PropertyOperationResult,
-  PropertyPreviewResult,
+import {
+  propertyTypeSchema,
+  type PropertyChange,
+  type PropertyOperation,
+  type PropertyOperationResult,
+  type PropertyPreviewResult,
 } from "../shared/property-operation";
 import type { SaveOperation, SaveResult } from "../shared/save-contract";
 import type {
@@ -528,20 +529,13 @@ function receiptIdentity(record: Record<string, unknown>): boolean {
   );
 }
 
-/** DatabaseProperty wire shape: id/name plus the five-type union and an
+/** DatabaseProperty wire shape: id/name plus the property type and an
  * optional string options list. */
 function propertyShape(value: unknown): boolean {
   const property = ownRecord(value);
   if (property === null) return false;
   if (!identifier(property.id) || typeof property.name !== "string") return false;
-  if (
-    property.type !== "text" &&
-    property.type !== "number" &&
-    property.type !== "checkbox" &&
-    property.type !== "date" &&
-    property.type !== "select"
-  )
-    return false;
+  if (!propertyTypeSchema.safeParse(property.type).success) return false;
   if (property.options !== undefined) {
     const options = ownArray(property.options);
     if (options === null || options.some((entry) => typeof entry !== "string"))
@@ -563,11 +557,9 @@ function propertyChangeShape(value: unknown): boolean {
     return propertyIds !== null && propertyIds.every((entry) => identifier(entry));
   }
   if (change.kind === "changeType") {
-    const type = change.type;
     if (
       !identifier(change.propertyId) ||
-      (type !== "text" && type !== "number" && type !== "checkbox" &&
-        type !== "date" && type !== "select")
+      !propertyTypeSchema.safeParse(change.type).success
     )
       return false;
     if (change.options === undefined) return true;
