@@ -7,6 +7,25 @@ export const isChartCategory = (property: Property) =>
 type Bucket = { key: string | boolean | null; label: string; value: number };
 type ChartError = "category" | "measure" | "empty" | "overflow";
 
+type Decimal = { coefficient: bigint; exponent: number };
+
+// Sum the decimal representations of stored numbers so cancellation neither
+// creates a negative pie slice nor rounds a genuinely small negative to zero.
+function addDecimal(sum: Decimal | undefined, amount: number): Decimal {
+  const [mantissa, scientificExponent = "0"] = amount.toString().split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const coefficient = BigInt(whole + fraction);
+  const exponent = Number(scientificExponent) - fraction.length;
+  if (!sum || sum.coefficient === 0n) return { coefficient, exponent };
+  const commonExponent = Math.min(sum.exponent, exponent);
+  return {
+    coefficient:
+      sum.coefficient * 10n ** BigInt(sum.exponent - commonExponent) +
+      coefficient * 10n ** BigInt(exponent - commonExponent),
+    exponent: commonExponent,
+  };
+}
+
 export function buildChart(
   settings: DatabaseChartSettings,
   properties: readonly Property[],
@@ -29,7 +48,7 @@ export function buildChart(
   if (aggregation.kind === "sum" && !measure) return { error: "measure" };
   if (!rows.length) return { error: "empty" };
 
-  const buckets = new Map<Bucket["key"], Bucket>();
+  const buckets = new Map<Bucket["key"], Bucket & { sum?: Decimal }>();
   for (const { values } of rows) {
     const raw = Object.hasOwn(values, category.id)
       ? values[category.id]
@@ -51,17 +70,21 @@ export function buildChart(
             : "未チェック"
           : key;
     const bucket = buckets.get(key) ?? { key, label, value: 0 };
-    const amount = measure
-      ? Object.hasOwn(values, measure.id)
-        ? values[measure.id]
-        : undefined
-      : 1;
-    if (typeof amount === "number" && Number.isFinite(amount))
-      bucket.value += amount;
-    if (!Number.isFinite(bucket.value)) return { error: "overflow" };
+    if (!measure) bucket.value++;
+    else if (Object.hasOwn(values, measure.id)) {
+      const amount = values[measure.id];
+      if (typeof amount === "number" && Number.isFinite(amount) && amount !== 0)
+        bucket.sum = addDecimal(bucket.sum, amount);
+    }
     buckets.set(key, bucket);
   }
-  return { buckets: [...buckets.values()] };
+  const result: Bucket[] = [];
+  for (const { sum, ...bucket } of buckets.values()) {
+    if (sum) bucket.value = Number(`${sum.coefficient}e${sum.exponent}`);
+    if (!Number.isFinite(bucket.value)) return { error: "overflow" };
+    result.push(bucket);
+  }
+  return { buckets: result };
 }
 
 export function pieFractions(values: readonly number[]): number[] | null {

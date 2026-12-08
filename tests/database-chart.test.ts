@@ -120,6 +120,25 @@ it("does not draw invalid pies or overflow otherwise drawable proportions", () =
   });
 });
 
+it("cancels balanced decimal amounts without hiding genuine negative totals", () => {
+  const rows = [-0.1, -0.2, 0.3].map((amount) => ({
+    values: { tag: "keep", amount },
+  }));
+  const totals = (extra: number) => {
+    const chart = buildChart(pie, settings.properties, [
+      ...rows,
+      { values: { tag: "keep", amount: extra } },
+      { values: { tag: "skip", amount: 1 } },
+    ]);
+    if ("error" in chart) throw new Error(chart.error);
+    return chart.buckets.map(({ value }) => value);
+  };
+  expect(totals(0)).toEqual([0, 1]);
+  expect(pieFractions(totals(0))).toEqual([0, 1]);
+  expect(totals(-1e-20)).toEqual([-1e-20, 1]);
+  expect(pieFractions(totals(-1e-20))).toBeNull();
+});
+
 it("replays a JSON-safe first chart edit and detects conflicting settings", () => {
   const added = applySettingsIntent(
     settings,
