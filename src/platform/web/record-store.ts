@@ -9,6 +9,7 @@ import type {
   DatabaseSettings, FilterValue, Page, PagePatch, RecordProjection, Version,
 } from "../../shared/types";
 import { idbRequest, memberOwnerIndex, type StoreName } from "./indexeddb";
+import { requireAssetReferences } from "./attachments";
 import {
   assertOrdinary, assertPage, assertRevision, editedMetadata, newPage, nextRevision, PageInputError, PageTree,
 } from "./ordinary-pages";
@@ -35,7 +36,8 @@ export type DatabaseState = { page: Page; registration: Registration; rows: Row[
 
 export function refuse(message: string): never { throw new PageInputError(message); }
 
-export function putPage(tx: IDBTransaction, page: Page, insert = false) {
+export async function putPage(tx: IDBTransaction, page: Page, insert = false) {
+  await requireAssetReferences(tx, page);
   const store = tx.objectStore("pages");
   return idbRequest(insert ? store.add(page) : store.put(page));
 }
@@ -155,7 +157,8 @@ export class WebRecords {
     return new PageTree(pages.filter((page) => !records.has(page.id)).sort((a, b) => a.position - b.position));
   }
 
-  putMember(member: Member, insert = false) {
+  async putMember(member: Member, insert = false) {
+    await requireAssetReferences(this.tx, member);
     const store = this.tx.objectStore("members");
     return idbRequest(insert ? store.add(member) : store.put(member));
   }

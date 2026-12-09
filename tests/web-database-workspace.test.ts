@@ -317,7 +317,7 @@ it("retains stable attachment values and aborts both halves of a reparent or sav
   const property = preparePropertyOperation(preview.command!);
   const added = await request<PropertyOperationResult>({ type: "property:commit", operation: property });
   expect(added.status, added.message).toBe("applied");
-  const url = "folio-asset://01234567-89ab-cdef-0123-456789abcdef";
+  const { url } = await f.web.addAsset(new File(["attachment"], "fixture.txt", { type: "text/plain" }));
   const parent = await request<RecordProjection>({ type: "record:create", databasePageId: owner.id, title: "Parent", values: {} });
   const child = await request<RecordProjection>({ type: "record:create", databasePageId: owner.id, title: "Attached", values: { asset: url } });
   const before = await read(request, owner.id);
@@ -362,5 +362,6 @@ it("retains stable attachment values and aborts both halves of a reparent or sav
   const loaded = await reopened.request<Snapshot>({ type: "load" });
   expect(loaded.recordDatabaseIds).toEqual([owner.id]);
   expect(loaded.records?.find((record) => record.pageId === child.pageId)?.values).toEqual({ asset: url });
+  await expect(reopened.resolveAsset(url).then(({ blob }) => blob.text())).resolves.toBe("attachment");
   await expect(reopened.request({ type: "attachmentInfo", url })).rejects.toMatchObject({ code: "UNSUPPORTED_WEB_REQUEST" });
 });

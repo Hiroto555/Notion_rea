@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 const STORAGE_KEY = "folio.open-tabs.v1";
 
 export function openPageTab(
@@ -69,9 +70,9 @@ export function tabAtIndex(
 }
 
 export function loadOpenTabs(): string[] {
-  if (typeof window === "undefined" || !window.localStorage) return [];
+  if (!rendererUiStorage()) return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed)
@@ -83,9 +84,9 @@ export function loadOpenTabs(): string[] {
 }
 
 export function saveOpenTabs(tabs: readonly string[]): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (!rendererUiStorage()) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(tabs));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(tabs));
   } catch {
     // ignore storage quota errors
   }

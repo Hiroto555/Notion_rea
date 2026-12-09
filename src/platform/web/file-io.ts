@@ -1,0 +1,179 @@
+import { zipSync, strToU8 } from "fflate";
+import { MarkdownManager } from "@tiptap/markdown";
+import { exportMarkdown } from "../../document-io/markdown";
+import { extensions } from "../../shared/editor-schema";
+import { FILE_MAX_BYTES, fileFits } from "../../shared/limits";
+import { isAttachmentReference, type AttachedFile } from "../../shared/assets";
+import type { Snapshot } from "../../shared/types";
+import { assetReferences, encodeBase64, safeDownloadName, type WebAsset } from "./attachments";
+import type { WebWorkspace } from "./page-workspace";
+import { encodeWebBackup, restoreWebBackup } from "./workspace-backup";
+
+export interface BrowserFilePort {
+  pick(accept: string): Promise<File | null>;
+  download(name: string, content: Blob): void;
+  renderHtml(content: string, resolve: (url: string) => Promise<WebAsset>): Promise<string>;
+  print(html: string): Promise<void>;
+  openExternal(url: string): void;
+}
+
+export type WebDocumentInput = { name: string; format: "md" | "html" | "json" | "pdf"; content: string };
+const webBackupName = "Folio.folio-web.json";
+const typeForFormat = { md: "text/markdown", html: "text/html", json: "application/json" };
+const markdownAssets = /(!?\[[^\]\n]*\]\(<?)(folio-asset:\/\/[^\s>)]+)(>?)(?=[ \t)])/g;
+
+async function assetArchive() {
+  const entries: Record<string, Uint8Array> = Object.create(null);
+  const paths = new Map<string, string>();
+  let bytes = 0;
+  const put = (path: string, data: Uint8Array) => {
+    bytes += data.byteLength;
+    if (bytes > 256 * 1024 * 1024) throw new Error("Markdown ZIP のサイズが上限を超えています。");
+    entries[path] = data;
+  };
+  return {
+    put,
+    async addAsset(url: string, resolve: (url: string) => Promise<WebAsset>) {
+      const known = paths.get(url);
+      if (known) return known;
+      const asset = await resolve(url);
+      const extension = /\.[a-z0-9]{1,12}$/i.exec(asset.name)?.[0] ?? ".bin";
+      const path = `assets/${paths.size + 1}${extension}`;
+      put(path, new Uint8Array(await asset.blob.arrayBuffer()));
+      paths.set(url, path);
+      return path;
+    },
+    get hasAssets() { return paths.size !== 0; },
+    blob() {
+      return new Blob([new Uint8Array(zipSync(entries, { level: 0 }))], { type: "application/zip" });
+    },
+  };
+}
+
+export function createWebFiles(options: {
+  workspace: WebWorkspace;
+  port: BrowserFilePort;
+  factory: IDBFactory;
+  flushUi(): Promise<void>;
+  activate(name: string): Promise<void>;
+}) {
+  const { workspace, port } = options;
+  const resolve = workspace.resolveAsset;
+  const pickAttachment = async (): Promise<AttachedFile | null> => {
+    const file = await port.pick("");
+    return file ? workspace.addAsset(file) : null;
+  };
+  return {
+    pickAttachment,
+    attachFile: workspace.addAsset,
+    attachmentInfo: async (url: string) => ({ name: (await resolve(url)).name }),
+    resolveImage: async (url: string) => {
+      const { mime, blob } = await resolve(url);
+      if (!mime.startsWith("image/")) throw new Error("画像ではない添付です。");
+      return blob;
+    },
+    async downloadAttachment(url: string) {
+      const { name, blob } = await resolve(url);
+      port.download(name, blob);
+    },
+    async importDocument() {
+      const file = await port.pick(".md,.markdown,.html,.htm");
+      if (!file) return null;
+      const match = /\.(md|markdown|html|htm)$/i.exec(file.name);
+      if (!match || file.size > FILE_MAX_BYTES) throw new Error("対応形式は 30 MB 以下の Markdown・HTML です。");
+      const format = match[0].toLowerCase();
+      const mimeTypes = [".md", ".markdown"].includes(format)
+        ? ["text/markdown", "text/x-markdown", "text/plain"] : ["text/html", "text/plain"];
+      if (file.type && file.type !== "application/octet-stream" && !mimeTypes.includes(file.type))
+        throw new Error("文書の拡張子と MIME が一致しません。");
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      return { name: file.name.slice(0, -match[0].length).slice(0, 500) || "無題", format, content };
+    },
+    async exportDocument({ format, name, content }: WebDocumentInput) {
+      if (!fileFits(content)) throw new Error("文書の書き出しは 30 MB までです。");
+      const stem = safeDownloadName(name);
+      if (format === "pdf") return port.print(await port.renderHtml(content, resolve));
+      if (format === "md") {
+        const archive = await assetArchive();
+        const matches = new Map<string, string>();
+        for (const [, , url] of content.matchAll(markdownAssets)) {
+          if (isAttachmentReference(url)) matches.set(url, await archive.addAsset(url, resolve));
+        }
+        if (archive.hasAssets) {
+          const markdown = content.replace(markdownAssets, (match, left, url, right) => {
+            const path = matches.get(url);
+            return path === undefined ? match : left + path + right;
+          });
+          archive.put(stem + ".md", strToU8(markdown));
+          return port.download(stem + ".zip", archive.blob());
+        }
+      }
+      const output = format === "html" ? await port.renderHtml(content, resolve) : content;
+      port.download(stem + "." + format, new Blob([output], { type: typeForFormat[format] }));
+    },
+    async exportWorkspaceMarkdown() {
+      const { pages, records } = await workspace.request<Snapshot>({ type: "load" });
+      const archive = await assetArchive();
+      const names = new Map(pages.map((page, index) => [page.id, `pages/${index + 1}-${safeDownloadName(page.title)}.md`]));
+      const byOwner = new Map<string, NonNullable<Snapshot["records"]>>();
+      const ownerByRecord = new Map<string, string>();
+      for (const row of records ?? []) {
+        ownerByRecord.set(row.pageId, row.databasePageId);
+        const group = byOwner.get(row.databasePageId) ?? [];
+        group.push(row);
+        byOwner.set(row.databasePageId, group);
+      }
+      const manager = new MarkdownManager({ extensions: extensions() });
+      for (const page of pages) {
+        if (page.documentError) throw new Error("本文を確認できないページがあるため書き出しを中止しました。");
+        const rows = byOwner.get(page.id) ?? page.database?.rows ?? [];
+        const relativeAssets = new Map<string, string>();
+        for (const { id } of assetReferences([page, rows])) {
+          const url = `folio-asset://${id}`;
+          relativeAssets.set(url, "../" + await archive.addAsset(url, resolve));
+        }
+        const remap = (value: string) => relativeAssets.get(value) ?? value;
+        const replaceReferences = (value: unknown): unknown => {
+          if (typeof value === "string") return remap(value);
+          if (Array.isArray(value)) return value.map(replaceReferences);
+          if (value && typeof value === "object")
+            return Object.fromEntries(Object.entries(value).map(([key, val]) => [key, replaceReferences(val)]));
+          return value;
+        };
+        const markdown = manager.serialize(replaceReferences(page.doc) as typeof page.doc);
+        const db = page.database ? "\n\n```json\n" + JSON.stringify(replaceReferences({ settings: page.database, rows }), null, 2) + "\n```" : "";
+        const cover = relativeAssets.get(page.cover);
+        archive.put(names.get(page.id)!, strToU8(exportMarkdown(page.title, (cover ? `![カバー](${cover})\n\n` : "") + markdown + db)));
+      }
+      archive.put("folio-index.json", strToU8(JSON.stringify(pages.map((page) => ({
+        id: page.id, file: names.get(page.id), parentId: page.parentId, deletedAt: page.deletedAt,
+        databasePageId: ownerByRecord.get(page.id),
+      })), null, 2)));
+      port.download("Folio-Markdown.zip", archive.blob());
+    },
+    async downloadBackup() {
+      await options.flushUi();
+      port.download(webBackupName, await encodeWebBackup(await workspace.captureBackup()));
+    },
+    chooseBackup: () => port.pick(".json"),
+    async verifyAndRestore(file: File) {
+      if (!workspace.writable) throw new Error("書き込み可能なタブで開き直してください。");
+      return restoreWebBackup(options.factory, file);
+    },
+    activateRestored: options.activate,
+    openExternal: (url: string) => {
+      if (!["https:", "http:", "mailto:"].includes(new URL(url).protocol))
+        throw new Error("この種類のリンクは開けません。");
+      port.openExternal(url);
+    },
+    downloadPendingJournal(content: string) {
+      port.download("Folio-Pending.json", new Blob([content], { type: "application/json" }));
+    },
+  };
+}
+
+export type WebFiles = ReturnType<typeof createWebFiles>;
+
+export async function assetDataUrl(asset: WebAsset) {
+  return `data:${asset.mime};base64,${encodeBase64(new Uint8Array(await asset.blob.arrayBuffer()))}`;
+}

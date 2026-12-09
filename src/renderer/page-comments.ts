@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 export interface CommentReply {
   id: string;
   body: string;
@@ -107,9 +108,9 @@ export function countOpenComments(
 }
 
 export function loadPageComments(): PageCommentsMap {
-  if (typeof window === "undefined" || !window.localStorage) return {};
+  if (!rendererUiStorage()) return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
@@ -121,9 +122,9 @@ export function loadPageComments(): PageCommentsMap {
 }
 
 export function savePageComments(map: Readonly<PageCommentsMap>): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (!rendererUiStorage()) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(map));
   } catch {
     // ignore quota errors
   }

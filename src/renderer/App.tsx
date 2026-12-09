@@ -49,6 +49,9 @@ import type { PageOrderRepairPreview, PageOrderRepairResult } from "../shared/pa
 import { PageLayoutControl } from "./page-layout";
 import { createPageTree, pageDropPosition, type PageDropPosition } from "./page-tree";
 import { effectivePageWidth } from "../shared/page-layout";
+import { WebBackupDialog } from "./workspace-backup/WebBackupDialog";
+import { useWebCover } from "./web-cover";
+import { isAttachmentReference } from "../shared/assets";
 import { WorkspaceBackupDialog } from "./workspace-backup/WorkspaceBackupDialog";
 import {
   backupCloseReleaseAllowed,
@@ -236,12 +239,16 @@ export function App({
 }) {
   const api = host.compatibility.request;
   const fileRequest = host.files.request;
+  const webFiles = host.webFiles;
+  const backup = () => webFiles ? webFiles.downloadBackup() : fileRequest<string | null>({type: "backup"});
   const { conflictRecovery: conflictRecoveryPort, recovery } = host;
-  const recordAttachments = useMemo<RecordAttachmentActions>(() => ({
+  const recordAttachments = useMemo<RecordAttachmentActions>(() => webFiles ? ({
+    pick: webFiles.pickAttachment, info: webFiles.attachmentInfo, download: webFiles.downloadAttachment,
+  }) : ({
     pick: () => fileRequest<AttachedFile | null>({type: "attach"}),
     info: (url) => fileRequest<AttachmentInfo>({type: "attachmentInfo", url}),
     download: (url) => fileRequest<string | null>({type: "downloadAttachment", url}),
-  }), [fileRequest]);
+  }), [fileRequest, webFiles]);
   const [sharedOpen,setSharedOpen]=useState(false);
   const sharedOpenRef=useRef(false);sharedOpenRef.current=sharedOpen;
   const [pages, setPages] = useState<Page[]>([]),
@@ -1364,6 +1371,7 @@ export function App({
     children = live
       .filter((p) => p.parentId === activeId && !recordIds.has(p.id))
       .sort((a, b) => a.position - b.position);
+  const coverImage = useWebCover(page?.cover, webFiles?.resolveImage);
   const registeredDatabaseIds = recordDatabaseIdsRef.current;
   const pageTree = useMemo(
     () => createPageTree(pages, recordIds, registeredDatabaseIds, true),
@@ -1502,7 +1510,7 @@ export function App({
       }
     };
     const unload = (e: BeforeUnloadEvent) => {
-      if (!syncDecisionInputReady()) {
+      if (!syncDecisionInputReady() || webFiles?.hasUnsavedUi()) {
         flushScheduled();
         e.preventDefault();
         e.returnValue = "保存中です";
@@ -1821,6 +1829,11 @@ export function App({
     }
     if (link.kind === "asset") {
       safe(async () => {
+        if (webFiles) {
+          await webFiles.downloadAttachment(link.url);
+          setNotice("添付のダウンロードを開始しました");
+          return;
+        }
         const saved = await fileRequest<string | null>({
           type: "downloadAttachment",
           url: link.url,
@@ -1829,7 +1842,10 @@ export function App({
       });
       return;
     }
-    safe(() => fileRequest({ type: "openExternal", url: link.url }));
+    safe(async () => {
+      if (webFiles) webFiles.openExternal(link.url);
+      else await fileRequest({ type: "openExternal", url: link.url });
+    });
   }
   function handleDocumentLinkClick(e: React.MouseEvent<HTMLElement>) {
     const a = (e.target as HTMLElement).closest("a");
@@ -1987,13 +2003,20 @@ export function App({
             ? exportMarkdown(page.title, e?.getMarkdown() ?? JSON.stringify(page.database, null, 2))
             : buildPrintReadyHtml(
                 page.title,
-                e?.getHTML() ??
+                (webFiles && isAttachmentReference(page.cover) ? '<img alt="カバー" src="' + page.cover.replace(/&/g, "&amp;").replace(/"/g, "&quot;") + '">' : "") +
+                (e?.getHTML() ??
                   "<pre>" +
                     JSON.stringify(page.database, null, 2)
                       .replace(/&/g, "&amp;")
                       .replace(/</g, "&lt;") +
-                    "</pre>",
+                    "</pre>"),
               );
+      if (webFiles) {
+        await webFiles.exportDocument({ name: page.title, format, content });
+        if (format !== "pdf") setNotice("ダウンロードを開始しました");
+        setMenu(false);
+        return;
+      }
       const path = await fileRequest<string | null>({
         type: "export",
         name: page.title,
@@ -2005,7 +2028,7 @@ export function App({
     });
   const importPage = () =>
     safe(async () => {
-      const file = await fileRequest<{
+      const file = webFiles ? await webFiles.importDocument() : await fileRequest<{
         name: string;
         format: string;
         content: string;
@@ -2036,7 +2059,9 @@ export function App({
       const failedNames: string[] = [];
       for (const file of Array.from(files)) {
         try {
-          const content = await file.text();
+          if (webFiles && (file.size > 30_000_000 || !/\.(md|markdown)$/i.test(file.name)))
+            throw new Error("対応形式は 30 MB 以下の Markdown です。");
+          const content = webFiles ? new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()) : await file.text();
           const baseName = file.name.replace(/\.(md|markdown)$/i, "") || "無題";
           const imported = importMarkdown(baseName, content);
           assertSupportedRichMarkdown(imported.body);
@@ -2077,6 +2102,11 @@ export function App({
       if (!owner || currentEditor() !== owner) throw new Error("添付先のページが変わりました。");
     };
     assertOwner();
+    if (webFiles) {
+      const attached = await webFiles.attachFile(file);
+      assertOwner();
+      return attached;
+    }
     const payload = await attachmentPayload(file);
     assertOwner();
     const attached = await fileRequest<AttachedFile>({type: "attachBytes", ...payload});
@@ -2088,7 +2118,7 @@ export function App({
       const e = currentEditor(),
         id = activeRef.current;
       if (!page || !e) return;
-      const file = await fileRequest<{
+      const file = webFiles ? await webFiles.pickAttachment() : await fileRequest<{
         name: string;
         url: string;
         image: boolean;
@@ -2419,12 +2449,13 @@ export function App({
           <button
             onClick={() =>
               safe(async () => {
-                const path = await fileRequest<string | null>({ type: "backup" });
+                const path = await backup();
+                if (webFiles) { setError("Web バックアップのダウンロードを開始しました"); return; }
                 setError("診断用の原本コピー保存先: " + path + "（完全バックアップの復元には使えません）");
               })
             }
           >
-            診断用の原本コピーを保存
+            {webFiles ? "Web バックアップをダウンロード" : "診断用の原本コピーを保存"}
           </button>
         )}
       </main>
@@ -2953,9 +2984,15 @@ export function App({
             </details>
             <WorkspaceTools
               storage={appApi.storage}
+              webBackup={webFiles && <button onClick={() => setBackupOpen(true)}>Web バックアップと復元</button>}
               maintenance={host.maintenance}
               markdownExport={<button onClick={() => safe(async () => {
                 await ensureSaved();
+                if (webFiles) {
+                  await webFiles.exportWorkspaceMarkdown();
+                  setNotice("ダウンロードを開始しました");
+                  return;
+                }
                 const path = await appApi.original.exportWorkspaceMarkdown();
                 if (path) setNotice("書き出し先 " + path);
               })}>Markdown一括書き出し</button>}
@@ -2973,8 +3010,8 @@ export function App({
             inert={creatingPage || !!recordView || undefined}
           >
             {experimentalSharedUi && <>
-              <WorkspaceSyncIndicator startupMessage={syncMessage} inputReady={syncDecisionInputReady} sync={appApi.sync} conflict={appApi.conflict} capabilities={appApi.capabilities} />
-              <SyncManagementButton sync={appApi.sync} />
+              {!webFiles && <><WorkspaceSyncIndicator startupMessage={syncMessage} inputReady={syncDecisionInputReady} sync={appApi.sync} conflict={appApi.conflict} capabilities={appApi.capabilities} />
+              <SyncManagementButton sync={appApi.sync} /></>}
             </>}
             {page && (
               <button
@@ -3076,7 +3113,7 @@ export function App({
                   </div>
                   <hr />
                   <div className="menu-section-label">書き出し・復旧</div>
-                  <button
+                  {!webFiles && <button
                     onClick={() =>
                       safe(() =>
                         mutate(async () => {
@@ -3095,7 +3132,7 @@ export function App({
                     }
                   >
                     退避JSONから復旧
-                  </button>
+                  </button>}
                   <button onClick={() => exportPage("md")}>
                     <Download size={15} />
                     Markdownを書き出す
@@ -3106,7 +3143,7 @@ export function App({
                   </button>
                   <button onClick={() => exportPage("pdf")} disabled={!!page.documentError}>
                     <Download size={15} />
-                    PDFを書き出す
+                    {webFiles ? "印刷／PDFとして保存" : "PDFを書き出す"}
                   </button>
                   <button onClick={() => exportPage("json")}>
                     <Download size={15} />
@@ -3147,11 +3184,9 @@ export function App({
                       pendingRef.current++;
                       setPending(pendingRef.current);
                       try {
-                        const path = await fileRequest<string | null>({
-                          type: "exportPendingJournal",
-                          content,
-                        });
-                        if (path) {
+                        const started = webFiles ? (webFiles.downloadPendingJournal(content), true) :
+                          await fileRequest<string | null>({ type: "exportPendingJournal", content });
+                        if (started) {
                           const later = edits.current.sequence !== journal.capturedThrough;
                           setNotice(
                             "記録開始時点の未保存変更を保存しました。添付・履歴は含まれず、自動復元はできません。" +
@@ -3168,7 +3203,7 @@ export function App({
                 >
                   未保存の変更を別ファイルに記録
                 </button>
-                <button
+                {!webFiles && <button
                   onClick={() =>
                     safe(async () => {
                       await enqueue(async () => {
@@ -3261,7 +3296,7 @@ export function App({
                   }
                 >
                   退避して再読込
-                </button>
+                </button>}
               </div>
             ) : (
               <button onClick={() => setError("")}>閉じる</button>
@@ -3295,7 +3330,7 @@ export function App({
           >
             {creatingPage && <p role="status">ページを作成中です…</p>}
             {page ? (
-              <ErrorBoundary key={page.id} backup={() => fileRequest<string | null>({type: "backup"})}>
+              <ErrorBoundary key={page.id} backup={backup} webBackup={!!webFiles}>
               <article
                 className={
                   "document " + (effectivePageWidth(activeDatabase?.page ?? page) === "wide" ? "wide" : "")
@@ -3358,8 +3393,8 @@ export function App({
                         : page.cover)
                     }
                     style={
-                      page.cover.startsWith("folio-asset:")
-                        ? { backgroundImage: `url("${page.cover}")` }
+                      page.cover.startsWith("folio-asset:") && coverImage
+                        ? { backgroundImage: `url("${coverImage}")` }
                         : undefined
                     }
                   >
@@ -3470,10 +3505,12 @@ export function App({
                         disabled={isPageLocked}
                         onClick={() =>
                           safe(async () => {
-                            const f = await fileRequest<{
+                            const f = webFiles ? await webFiles.pickAttachment() : await fileRequest<{
                               url: string;
                               image: boolean;
                             } | null>({ type: "attach" });
+                            if (webFiles && (activeRef.current !== page.id || pageRef.current.find((p) => p.id === page.id)?.cover !== page.cover))
+                              throw new Error("添付の選択中に対象が変わりました。元のカバーは変更していません。");
                             if (f?.image) update(page.id, { cover: f.url });
                             else if (f)
                               setNotice("カバーには画像を選択してください");
@@ -3524,12 +3561,9 @@ export function App({
                               type: "pageSource",
                               id: page.id,
                             });
-                            await fileRequest({
-                              type: "export",
-                              name: page.title + "-original",
-                              format: "json",
-                              content,
-                            });
+                            const output = { name: page.title + "-original", format: "json" as const, content };
+                            if (webFiles) await webFiles.exportDocument(output);
+                            else await fileRequest({ type: "export", ...output });
                           })
                         }
                       >
@@ -3564,6 +3598,7 @@ export function App({
                           );
                       }}
                       onAttachFile={attachDroppedFile}
+                      resolveWebImage={webFiles?.resolveImage}
                       onLink={openLink}
                     />
                   ) : recordDatabaseIdsRef.current.has(page.id) ? (
@@ -3652,7 +3687,7 @@ export function App({
             )}
           </div>
           {recordView && openedRecord?.record && (
-            <ErrorBoundary key={openedRecord.handle.sessionId} backup={() => fileRequest<string | null>({type: "backup"})} onClose={closeRecord}>
+            <ErrorBoundary key={openedRecord.handle.sessionId} backup={backup} webBackup={!!webFiles} onClose={closeRecord}>
             <RecordPage
               key={openedRecord.handle.sessionId}
               pageId={recordView.id}
@@ -3688,6 +3723,7 @@ export function App({
                 onReady={(instance) => { editor.current = instance; editorId.current = recordView.id; focusBacklink(); }}
                 onError={fail}
                 onAttachFile={attachDroppedFile}
+                      resolveWebImage={webFiles?.resolveImage}
                 onLink={openLink}
               /><BacklinksPanel groups={backlinks} onNavigate={navigateBacklink} /></>}
             />
@@ -4213,7 +4249,8 @@ export function App({
           )}
         </DialogFrame>
       )}
-      {backupOpen && <WorkspaceBackupDialog
+      {backupOpen && (webFiles ? <WebBackupDialog files={webFiles} prepare={prepareWorkspaceBackup} close={() => setBackupOpen(false)} /> :
+      <WorkspaceBackupDialog
         backupHold={backupWriteHold}
         onClose={() => {if (!backupBusy.current) safe(async () => {
           if (!backupCloseReleaseAllowed(backupWriteHold)) {setBackupOpen(false); return;}
@@ -4225,7 +4262,7 @@ export function App({
         onChoose={() => backupWriteEntry.query<BackupPreview | null>({type: "workspaceBackup:choose"})}
         onRestore={(preview) => backupWriteEntry.write<BackupRestored | null>({type: "workspaceBackup:restore", ticket: preview.ticket})}
         onOpen={async (result) => {await backupWriteEntry.write({type: "workspaceBackup:open", ticket: result.ticket});}}
-      />}
+      />)}
       {structural && <StructuralDatabaseDialog family={structural.family} owner={structural.owner}
         workspace={appApi.workspace} structure={appApi.structure} checkpointHeld={!!latchedRecoveryError()}
         onClose={() => setStructural(null)} retain={retainStructural}

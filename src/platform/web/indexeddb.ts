@@ -1,8 +1,10 @@
 import { newPage } from "./ordinary-pages";
 
-export const WORKSPACE_DB_VERSION = 4;
+export const WORKSPACE_DB_VERSION = 5;
 const pageStores = ["pages", "settings", "versions", "receipts", "drafts", "meta"] as const;
-const stores = [...pageStores, "databases", "members", "structureArchives"] as const;
+const databaseStores = [...pageStores, "databases", "members", "structureArchives"] as const;
+export const workspaceStores = [...databaseStores, "assets", "ui"] as const;
+const stores = workspaceStores;
 export type StoreName = (typeof stores)[number];
 export const memberOwnerIndex = "databasePageId";
 export const saveReceiptIndex = "savePageSession";
@@ -37,6 +39,11 @@ function addDatabaseLayout(db: IDBDatabase, tx: IDBTransaction): void {
   db.createObjectStore("members", { keyPath: "pageId" }).createIndex(memberOwnerIndex, "databasePageId");
   db.createObjectStore("structureArchives", { keyPath: "operationId" });
   tx.objectStore("receipts").createIndex(databaseReceiptIndex, databaseReceiptKeyPath);
+}
+
+function addFileLayout(db: IDBDatabase): void {
+  db.createObjectStore("assets", { keyPath: "id" });
+  db.createObjectStore("ui", { keyPath: "key" });
 }
 
 function validDatabaseLayout(tx: IDBTransaction): boolean {
@@ -79,7 +86,7 @@ export async function transact<T>(
   }
 }
 
-export function openDatabase(factory: IDBFactory, name: string, writable: boolean): Promise<IDBDatabase> {
+export function openDatabase(factory: IDBFactory, name: string, writable: boolean, create = true): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = factory.open(name, WORKSPACE_DB_VERSION);
     let refusal: Error | undefined;
@@ -89,7 +96,7 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
     };
     request.onupgradeneeded = ({ oldVersion }) => {
       const db = request.result;
-      if (refusal || !writable) {
+      if (refusal || !writable || (oldVersion === 0 && !create)) {
         refusal ??= new Error("ワークスペースの初期化・更新には他のタブを閉じ、書き込み可能な環境で開く必要があります。");
         request.transaction!.abort();
         return;
@@ -111,7 +118,10 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
       if (oldVersion >= 2) {
         try {
           const receipts = tx.objectStore("receipts");
-          if (db.objectStoreNames.length !== pageStores.length || !validPageLayout(tx) || !validRecoveryLayout(tx) ||
+          if (db.objectStoreNames.length !== (oldVersion === 4 ? databaseStores.length : pageStores.length) ||
+              !validPageLayout(tx) || !validRecoveryLayout(tx) ||
+              (oldVersion === 4 && (!validDatabaseLayout(tx) ||
+                !validReceiptIndex(receipts.index(databaseReceiptIndex), databaseReceiptKeyPath))) ||
               (oldVersion >= 3 && !receipts.indexNames.contains(saveReceiptIndex)) ||
               (receipts.indexNames.contains(saveReceiptIndex) && !validReceiptIndex(receipts.index(saveReceiptIndex)))) {
             refuseOldLayout();
@@ -123,7 +133,8 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
             else {
               if (!receipts.indexNames.contains(saveReceiptIndex))
                 receipts.createIndex(saveReceiptIndex, saveReceiptKeyPath);
-              addDatabaseLayout(db, tx);
+              if (oldVersion < 4) addDatabaseLayout(db, tx);
+              addFileLayout(db);
             }
           };
           return;
@@ -145,6 +156,7 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
       }
       tx.objectStore("receipts").createIndex(saveReceiptIndex, saveReceiptKeyPath);
       addDatabaseLayout(db, tx);
+      addFileLayout(db);
       // The seed belongs to creation, never to opening or upgrading an
       // existing workspace (even if the user has removed every page).
       if (oldVersion === 0) {
@@ -170,6 +182,7 @@ export function verifyDatabase(db: IDBDatabase): Promise<void> {
   return transact(db, [...stores], "readonly", async (tx) => {
     if (db.objectStoreNames.length !== stores.length ||
         !validPageLayout(tx) || !validRecoveryLayout(tx) || !validDatabaseLayout(tx) ||
+        tx.objectStore("assets").keyPath !== "id" || tx.objectStore("ui").keyPath !== "key" ||
         !validReceiptIndex(tx.objectStore("receipts").index(saveReceiptIndex)) ||
         !validReceiptIndex(tx.objectStore("receipts").index(databaseReceiptIndex), databaseReceiptKeyPath) ||
         (await idbRequest(tx.objectStore("meta").get(format.key)))?.value !== format.value)

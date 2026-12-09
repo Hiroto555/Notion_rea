@@ -5,12 +5,12 @@ import { ReadOnlyWorkspace } from "./ReadOnlyWorkspace";
 import { resolveStartupRoute, type RootBindings } from "./host-bindings";
 
 export function StartupApp({ host }: { host: RootBindings }) {
-  const backup = () => host.files.request<string | null>({type: "backup"});
-  return <ErrorBoundary backup={backup} salvage={host.salvageOnStartup}><StartupContent host={host} backup={backup} /></ErrorBoundary>;
+  const backup = () => host.webFiles ? host.webFiles.downloadBackup() : host.files.request<string | null>({type: "backup"});
+  return <ErrorBoundary backup={backup} webBackup={!!host.webFiles} salvage={host.salvageOnStartup}><StartupContent host={host} backup={backup} /></ErrorBoundary>;
 }
 
 function StartupContent({host, backup}: {
-  host: RootBindings; backup: () => Promise<string | null>;
+  host: RootBindings; backup: () => Promise<string | null | void>;
 }) {
   const [route, setRoute] = useState<Awaited<ReturnType<typeof resolveStartupRoute>>>();
   const [error, setError] = useState("");
@@ -32,13 +32,13 @@ function StartupContent({host, backup}: {
     return (
       <main className="loading" role="alert">
         {error}
-        <RenderingRecovery backup={backup} salvage={host.salvageOnStartup} />
+        <RenderingRecovery backup={backup} webBackup={!!host.webFiles} salvage={host.salvageOnStartup} />
       </main>
     );
   if (!route)
     return <main className="loading">ワークスペースを確認しています…</main>;
   return route.mode === "readOnly" ? (
-    <ReadOnlyWorkspace status={route.status} api={route.api} />
+    <ReadOnlyWorkspace status={route.status} api={route.api} webFiles={host.webFiles} />
   ) : (
     <App
       api={route.api}

@@ -1,0 +1,17 @@
+.web-print-frame {
+  position: fixed;
+  inset: auto 0 0 auto;
+  width: 0;
+  height: 0;
+  border: 0;
+}
+
+.web-status {
+  position: fixed;
+  z-index: 1000;
+  inset: auto 1rem 1rem;
+  padding: .75rem;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid;
+}

@@ -26,12 +26,14 @@ export function WorkspaceTools({
   onRepairOrder,
   conflictRecovery,
   markdownExport,
+  webBackup,
 }: {
   storage: StorageReadPort;
   maintenance?: HostServices["maintenance"];
   onRepairOrder?: () => void;
   conflictRecovery?: ReactNode;
   markdownExport?: ReactNode;
+  webBackup?: ReactNode;
 }) {
   const [pressure, setPressure] = useState<StoragePressureObservation>();
   const pressureLabel =
@@ -51,9 +53,10 @@ export function WorkspaceTools({
         )}
       </summary>
       <div className="workspace-tools-body">
-        <StoragePressurePanel storage={storage} onObservation={setPressure} />
+        <StoragePressurePanel storage={storage} onObservation={setPressure} estimateOnly={!!webBackup} />
         {maintenance && <WorkspaceMaintenancePanel request={maintenance} onRepairOrder={onRepairOrder} />}
         {markdownExport}
+        {webBackup}
         {conflictRecovery}
       </div>
     </details>

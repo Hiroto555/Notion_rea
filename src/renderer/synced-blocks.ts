@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 import type { Doc } from "../shared/types";
 
 export interface SyncedBlock {
@@ -89,9 +90,9 @@ export function deleteSyncedBlock(
 }
 
 export function loadSyncedBlocks(): SyncedBlock[] {
-  if (typeof window === "undefined" || !window.localStorage) return [];
+  if (!rendererUiStorage()) return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as SyncedBlock[]) : [];
@@ -101,9 +102,9 @@ export function loadSyncedBlocks(): SyncedBlock[] {
 }
 
 export function saveSyncedBlocks(blocks: readonly SyncedBlock[]): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (!rendererUiStorage()) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(blocks));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(blocks));
   } catch {
     // ignore quota errors
   }

@@ -20,6 +20,9 @@ import {
 } from "./record-store";
 import { restoreDatabaseVersion, structuralHandlers } from "./database-structure";
 import { purgeWebTrash } from "./purge-trash";
+import { AssetInputError, assetId, prepareAsset, requireAssetReferences, verifyAsset, type WebAsset } from "./attachments";
+import { captureWebBackup, type BackupSnapshot } from "./workspace-backup";
+import { isWebUiKey } from "./ui-keys";
 
 type Receipt<T> = { lane: "operation" | "recovery"; id: string; fingerprint: string; result: T };
 type Draft = { key: "current"; generation: number; snapshot: CrashRecoverySnapshot };
@@ -55,19 +58,21 @@ async function acquireWriter(locks: Pick<LockManager, "request"> | undefined, na
   });
 }
 
-/** Local workspace transport for later Web host bindings; no Web entry point. */
-export async function openWebPageWorkspace(options: {
+export type WebWorkspaceOptions = {
   name: string;
+  create?: boolean;
   indexedDB?: IDBFactory;
   locks?: Pick<LockManager, "request">;
   onVersionChange?: (nextVersion: number | null) => void;
-}): Promise<{ request<T>(input: Request): Promise<T>; close(): Promise<void> }> {
+};
+
+export async function openWebPageWorkspace(options: WebWorkspaceOptions) {
   const factory = options.indexedDB ?? globalThis.indexedDB;
   if (!factory) throw new Error("IndexedDB を利用できません。");
   const release = await acquireWriter(options.locks ?? globalThis.navigator?.locks, options.name);
   let db: IDBDatabase;
   try {
-    db = await openDatabase(factory, options.name, !!release);
+    db = await openDatabase(factory, options.name, !!release, options.create);
   } catch (error) {
     await release?.();
     throw error;
@@ -102,7 +107,9 @@ export async function openWebPageWorkspace(options: {
       body: (tx: IDBTransaction) => Promise<T>): Promise<T> {
     ensureOpen();
     if (mode === "readwrite" && !release) throw new Error(readOnlyMessage);
-    const operation = transact(db, names, mode, body);
+    const scope = mode === "readwrite" && (names.includes("pages") || names.includes("drafts"))
+      ? [...names, "assets" as const] : names;
+    const operation = transact(db, scope, mode, body);
     pending.add(operation);
     void operation.then(() => pending.delete(operation), () => pending.delete(operation));
     return operation;
@@ -125,8 +132,7 @@ export async function openWebPageWorkspace(options: {
   });
 
   async function writePages(tx: IDBTransaction, pages: Page[], insert: boolean) {
-    const store = tx.objectStore("pages");
-    await Promise.all(pages.map((page) => idbRequest(insert ? store.add(page) : store.put(page))));
+    await Promise.all(pages.map((page) => putPage(tx, page, insert)));
   }
 
   function versionIndex(tx: IDBTransaction): IDBIndex {
@@ -179,6 +185,11 @@ export async function openWebPageWorkspace(options: {
         return result(captured, fingerprint, "unknown", "操作結果を確認できません。入力を保持しています。");
       let outcome: T;
       try {
+        try { await requireAssetReferences(tx, captured); }
+        catch (error) {
+          if (error instanceof AssetInputError) throw new PageInputError(error.message);
+          throw error;
+        }
         outcome = await apply(tx, captured, fingerprint);
       } catch (error) {
         // Domain errors occur before mutation. IDB request/commit failures must
@@ -477,6 +488,7 @@ export async function openWebPageWorkspace(options: {
             return ready(prior); // Exact replay after losing the commit's acknowledgement.
           throw new Error("Recovery generation changed; checkpoint retained");
         }
+        await requireAssetReferences(tx, snapshot);
         const draft: Draft = { key: draftKey, generation: actual + 1, snapshot };
         await idbRequest(tx.objectStore("drafts").put(draft));
         return ready(draft);
@@ -490,6 +502,32 @@ export async function openWebPageWorkspace(options: {
       ensureOpen();
       return (await route(input)) as T;
     },
+    writable: !!release,
+    async addAsset(file: File) {
+      ensureOpen();
+      if (!release) throw new Error(readOnlyMessage);
+      const asset = await prepareAsset(file);
+      await run(["assets"], "readwrite", async (tx) => { await idbRequest(tx.objectStore("assets").add(asset)); });
+      return { url: `folio-asset://${asset.id}`, name: asset.name, image: asset.mime.startsWith("image/") };
+    },
+    async resolveAsset(url: string) {
+      const id = assetId(url);
+      const asset = await run(["assets"], "readonly", (tx) => idbRequest<WebAsset>(tx.objectStore("assets").get(id)));
+      return verifyAsset(asset, id);
+    },
+    readUi: () => run(["ui"], "readonly", (tx) =>
+      idbRequest<{ key: string; value: string }[]>(tx.objectStore("ui").getAll())),
+    writeUi: (key: string, value: string) => run(["ui"], "readwrite", async (tx) => {
+      if (!isWebUiKey(key)) throw new Error("画面設定の種類を確認できません。");
+      JSON.parse(value);
+      await idbRequest(tx.objectStore("ui").put({ key, value }));
+    }),
+    captureBackup: (): Promise<BackupSnapshot> => {
+      ensureOpen();
+      return captureWebBackup(db);
+    },
     close,
   };
 }
+
+export type WebWorkspace = Awaited<ReturnType<typeof openWebPageWorkspace>>;

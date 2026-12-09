@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 export interface CoverPreset {
   id: string;
   label: string;
@@ -55,9 +56,9 @@ export function resolveCoverPreset(coverId: string | undefined): CoverPreset | n
 }
 
 export function loadPageCovers(): Record<string, string> {
-  if (typeof localStorage === "undefined") return {};
+  if (!rendererUiStorage()) return {};
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -75,9 +76,9 @@ export function loadPageCovers(): Record<string, string> {
 }
 
 export function savePageCovers(covers: Readonly<Record<string, string>>): void {
-  if (typeof localStorage === "undefined") return;
+  if (!rendererUiStorage()) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(covers));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(covers));
   } catch {
     // Ignore storage quota errors
   }

@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc --noEmit && vite build && node scripts/build.mjs",
+    "build:web": "vite build --config vite.web.config.ts && node scripts/check-web-build.mjs",
     "start": "electron .",
     "test": "vitest run",
     "test:e2e": "node scripts/run-gui-tests.mjs --mode=refuse",
@@ -37,6 +38,7 @@
     "@tiptap/markdown": "^3.0.0",
     "@tiptap/react": "^3.0.0",
     "@tiptap/starter-kit": "^3.0.0",
+    "fflate": "0.8.2",
     "lowlight": "3.3.0",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",

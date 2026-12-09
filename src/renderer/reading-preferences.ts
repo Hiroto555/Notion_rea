@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 export type PageFontStyle = "sans" | "serif" | "mono";
 
 export interface ReadingPreferences {
@@ -33,18 +34,18 @@ export function parseReadingPreferences(raw: string | null | undefined): Reading
 }
 
 export function loadReadingPreferences(): ReadingPreferences {
-  if (typeof localStorage === "undefined") return { ...DEFAULT_READING_PREFERENCES };
+  if (!rendererUiStorage()) return { ...DEFAULT_READING_PREFERENCES };
   try {
-    return parseReadingPreferences(localStorage.getItem(STORAGE_KEY));
+    return parseReadingPreferences(rendererUiStorage()?.getItem(STORAGE_KEY));
   } catch {
     return { ...DEFAULT_READING_PREFERENCES };
   }
 }
 
 export function saveReadingPreferences(prefs: ReadingPreferences): void {
-  if (typeof localStorage === "undefined") return;
+  if (!rendererUiStorage()) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {
     // Ignore storage quota or private-mode errors
   }

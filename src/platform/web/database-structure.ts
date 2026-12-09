@@ -8,7 +8,7 @@ import { planPropertyChange } from "../../shared/property-plan";
 import { canonicalOperation, operationFingerprint } from "../../shared/save-contract";
 import { databaseDataSchema, databaseSettingsSchema, isDocument, type Page } from "../../shared/types";
 import { idbRequest, type StoreName } from "./indexeddb";
-import { assertNoLocalAssets, assertPage, assertRevision, newPage, nextRevision, PageInputError } from "./ordinary-pages";
+import { assertPage, assertRevision, newPage, nextRevision, PageInputError } from "./ordinary-pages";
 import {
   databaseStores, databaseWriteStores, preservedValues, projection, putPage, refuse, WebRecords, writeVersion, type Member, type WebVersion,
 } from "./record-store";
@@ -219,7 +219,6 @@ export async function restoreDatabaseVersion(tx: IDBTransaction, id: string, ver
   if (!parsed.success) refuse("完全な DB 履歴がありません。");
   const { rows: legacyRows, ...settings } = parsed.data;
   if (legacyRows.length && !version.legacy) refuse("旧レコードの対応を確認できません。");
-  assertNoLocalAssets(version.doc);
   const now = Date.now();
   const changed: { page: Page; member: Member; old?: (typeof rows)[number] }[] = [];
   const rowById = new Map(rows.map((row) => [row.page.id, row]));

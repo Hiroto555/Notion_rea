@@ -5,7 +5,7 @@ export type AttachmentInfo = {name: string};
 export type RecordAttachmentActions = {
   pick: () => Promise<AttachedFile | null>;
   info: (url: string) => Promise<AttachmentInfo>;
-  download: (url: string) => Promise<string | null>;
+  download: (url: string) => Promise<string | null | void>;
 };
 
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
