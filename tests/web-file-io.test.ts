@@ -159,6 +159,17 @@ describe("Web file ports (no DOM)", () => {
 });
 
 describe("Web full backup", () => {
+  it("round-trips a long attachment name truncated at trailing dots or spaces", async () => {
+    const f = await fixture();
+    const stem = "a".repeat(179);
+    const { url, name } = await f.files.attachFile(new File(["attachment"], stem + ". extra.txt"));
+    expect(name).toBe(stem);
+    await expect(f.files.attachmentInfo(url)).resolves.toEqual({ name });
+    await f.files.downloadBackup();
+    const restored = await f.open(await restoreWebBackup(f.indexedDB, f.port.download.mock.calls[0][1]));
+    await expect(restored.resolveAsset(url)).resolves.toMatchObject({ name });
+  });
+
   it("round-trips the committed snapshot including histories, receipts, UI state, drafts and assets", async () => {
     const f = await fixture();
     const page = await f.create();

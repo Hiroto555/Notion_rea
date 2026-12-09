@@ -8,7 +8,7 @@ const genericMime = "application/octet-stream";
 
 export function safeDownloadName(name: string) {
   return name.replace(/[<>:"/\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "_")
-    .trim().replace(/^\.+|[. ]+$/g, "").slice(0, 180) || "Folio";
+    .replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 180).replace(/[.\s]+$/g, "") || "Folio";
 }
 
 export function checkAttachmentSize(size: number) {
