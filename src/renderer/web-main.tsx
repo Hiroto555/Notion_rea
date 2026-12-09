@@ -2,12 +2,20 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { bindWebUiStorage } from "../shared/renderer-ui-storage";
 import { StartupApp } from "./StartupApp";
+import { WebPwaStatus } from "./WebPwaStatus";
 import { browserFilePort } from "./web-browser-files";
 import { createWebHost } from "./web-host";
+import { watchWebPwa } from "./web-pwa";
 import "./styles.css";
 import "./web.css";
 
 const root = createRoot(document.getElementById("root")!);
+const pwaStatus = createRoot(document.getElementById("web-pwa-status")!);
+void watchWebPwa({
+  pageUrl: window.location.href, secureContext: window.isSecureContext,
+  serviceWorker: window.isSecureContext ? navigator.serviceWorker : undefined,
+  onState: (state) => pwaStatus.render(<WebPwaStatus state={state} />),
+});
 function alert(message: string) {
   const node = document.getElementById("web-status") ?? document.createElement("p");
   node.id = "web-status";

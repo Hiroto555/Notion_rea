@@ -3,11 +3,13 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self'">
+    <meta name="theme-color" content="#ffffff">
     <title>Folio Web</title>
   </head>
   <body>
     <div id="root"></div>
+    <div id="web-pwa-status" class="web-pwa-status" role="status">初回はオンラインで開いてください。オフラインの準備はまだできていません。</div>
     <script type="module" src="../src/renderer/web-main.tsx"></script>
   </body>
 </html>

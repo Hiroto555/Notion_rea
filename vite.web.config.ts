@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
@@ -25,11 +27,41 @@ export function browserBoundary(): Plugin {
   };
 }
 
+function webPwa(): Plugin {
+  const read = (name: string) => readFileSync(new URL(`./web/${name}`, import.meta.url));
+  return {
+    name: "folio-web-pwa",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler: () => [{ tag: "link", attrs: { rel: "manifest", href: "./manifest.webmanifest" } }],
+    },
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        for (const name of ["manifest.webmanifest", "icon-192.png", "icon-512.png"]) {
+          this.emitFile({ type: "asset", fileName: name, source: read(name) });
+        }
+        // The final bundle includes dynamic imports and their CSS/other assets.
+        const entries = Object.keys(bundle).sort().map((name) => {
+          const item = bundle[name];
+          const hash = createHash("sha256").update(item.type === "chunk" ? item.code : item.source);
+          return [name, `sha256-${hash.digest("base64")}`];
+        });
+        const source = read("service-worker.js");
+        const version = createHash("sha256").update(source).update(JSON.stringify(entries)).digest("hex");
+        this.emitFile({ type: "asset", fileName: "sw.js",
+          source: `const PRECACHE = ${JSON.stringify({ version, entries })};\n${source}` });
+      },
+    },
+  };
+}
+
 export default defineConfig({
   root: fileURLToPath(new URL("./web", import.meta.url)),
   base: "./",
   publicDir: false,
-  plugins: [browserBoundary(), react()],
+  plugins: [browserBoundary(), react(), webPwa()],
   build: {
     outDir: fileURLToPath(new URL("./dist/web", import.meta.url)),
     emptyOutDir: true,
