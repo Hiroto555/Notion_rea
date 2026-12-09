@@ -3,6 +3,10 @@ import { newPage } from "./ordinary-pages";
 export const WORKSPACE_DB_VERSION = 2;
 const stores = ["pages", "settings", "versions", "receipts", "drafts", "meta"] as const;
 export type StoreName = (typeof stores)[number];
+export const saveReceiptIndex = "savePageSession";
+// Only full save ACKs have all three keys, so compacted and non-save
+// receipts don't accumulate in this index.
+const saveReceiptKeyPath = ["result.page.id", "result.pageId", "result.sessionId"];
 const format = { key: "format", value: "folio-web-workspace" };
 
 function validPageLayout(tx: IDBTransaction): boolean {
@@ -78,7 +82,8 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
           .createIndex("pageId", "pageId");
       }
       if (oldVersion < 2) {
-        db.createObjectStore("receipts", { keyPath: ["lane", "id"] });
+        db.createObjectStore("receipts", { keyPath: ["lane", "id"] })
+          .createIndex(saveReceiptIndex, saveReceiptKeyPath);
         db.createObjectStore("drafts", { keyPath: "key" });
         db.createObjectStore("meta", { keyPath: "key" }).add(format);
       }
@@ -107,6 +112,7 @@ export function verifyDatabase(db: IDBDatabase): Promise<void> {
   return transact(db, [...stores], "readonly", async (tx) => {
     if (!validPageLayout(tx) || tx.objectStore("meta").keyPath !== "key" ||
         JSON.stringify(tx.objectStore("receipts").keyPath) !== '["lane","id"]' ||
+        JSON.stringify(tx.objectStore("receipts").index(saveReceiptIndex).keyPath) !== JSON.stringify(saveReceiptKeyPath) ||
         tx.objectStore("drafts").keyPath !== "key" ||
         (await idbRequest(tx.objectStore("meta").get(format.key)))?.value !== format.value)
       throw new Error("ワークスペースの形式を確認できません。保存データは変更していません。");

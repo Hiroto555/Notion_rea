@@ -10,7 +10,7 @@ import {
 import type { StartupStatus } from "../../shared/startup-status";
 import { blankDoc, isDocument, type Doc, type Page, type PagePatch, type Request, type Snapshot, type Version } from "../../shared/types";
 import { createWebRequestRouter, UnsupportedWebRequestError, type WebPageRequestHandlers } from "../../shared/web-request-policy";
-import { idbRequest, openDatabase, transact, verifyDatabase, type StoreName } from "./indexeddb";
+import { idbRequest, openDatabase, saveReceiptIndex, transact, verifyDatabase, type StoreName } from "./indexeddb";
 import { assertLive, assertNoLocalAssets, editedPage, PageInputError, PageTree } from "./ordinary-pages";
 
 type Receipt<T> = { lane: "operation" | "recovery"; id: string; fingerprint: string; result: T };
@@ -166,6 +166,20 @@ export async function openWebPageWorkspace(options: {
     status, operationId: op.operationId, sessionId: op.sessionId, seq: op.seq,
     pageId: op.pageId, fingerprint, ...(message === undefined ? {} : { message }),
   });
+  async function compactSaveReceipts(tx: IDBTransaction, op: SaveOperation) {
+    const store = tx.objectStore("receipts");
+    const prior = await idbRequest<Receipt<SaveResult>[]>(
+      store.index(saveReceiptIndex).getAll([op.pageId, op.pageId, op.sessionId]),
+    );
+    // Like SQLite, a later applied revision in this edit lane supersedes the
+    // earlier ACK body, but not its identity, fingerprint, or applied status.
+    await Promise.all(prior.flatMap((receipt) => {
+      const { page, record, ...result } = receipt.result;
+      return result.status === "applied" && result.seq < op.seq && page && page.revision <= op.revision ?
+        [idbRequest(store.put({ ...receipt, result }))] : [];
+    }));
+  }
+
   function save(operation: SaveOperation, commit: boolean): Promise<SaveResult> {
     if (operation.databasePageId !== null || operation.patch.database !== undefined)
       throw new UnsupportedWebRequestError(commit ? "save:commit" : "save:resolve");
@@ -174,7 +188,9 @@ export async function openWebPageWorkspace(options: {
         const old: Page | undefined = await idbRequest(tx.objectStore("pages").get(op.pageId));
         assertLive(old);
         const next = editedPage(old, op.revision, op.patch);
-        return { ...saveResult(op, fingerprint, "applied"), page: await edit(tx, old, next, op.patch) };
+        const page = await edit(tx, old, next, op.patch);
+        await compactSaveReceipts(tx, op);
+        return { ...saveResult(op, fingerprint, "applied"), page };
       } : undefined);
   }
 

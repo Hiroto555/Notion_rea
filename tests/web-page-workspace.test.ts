@@ -302,6 +302,31 @@ describe("ordinary pages", () => {
 });
 
 describe("durable writes and recovery", () => {
+  it("compacts only superseded save acknowledgements and preserves their identity on reopen", async () => {
+    const f = fixture();
+    const web = await f.open();
+    const base = await create(web.request, "Before");
+    const a = saveOperation(base, "First");
+    const first = await web.request<SaveResult>({ type: "save:commit", operation: a });
+    const other = { ...saveOperation(first.page!, "Other lane"), sessionId: "other" };
+    const otherResult = await web.request<SaveResult>({ type: "save:commit", operation: other });
+    const stale = { ...saveOperation(base, "Stale"), seq: 2 };
+    expect(await web.request({ type: "save:commit", operation: stale })).toMatchObject({ status: "rejected" });
+    expect(await web.request({ type: "save:resolve", operation: a })).toEqual(first);
+    const b = { ...saveOperation(otherResult.page!, "Second"), seq: 3 };
+    const second = await web.request<SaveResult>({ type: "save:commit", operation: b });
+    await web.close();
+
+    const reopened = await f.open();
+    const { page: _page, ...compacted } = first;
+    expect(await reopened.request({ type: "save:resolve", operation: a })).toEqual(compacted);
+    expect(await reopened.request({ type: "save:commit", operation: a })).toEqual(compacted);
+    expect(await reopened.request({ type: "save:resolve", operation: b })).toEqual(second);
+    expect(await reopened.request({ type: "save:resolve", operation: other })).toEqual(otherResult);
+    expect((await load(reopened.request)).pages.find(({ id }) => id === base.id)).toEqual(second.page);
+    await reopened.close();
+  });
+
   it("replays creation after reload, but refuses changed input with the same ID", async () => {
     const f = fixture();
     const first = await f.open();
