@@ -171,6 +171,31 @@ describe("IndexedDB workspace lifecycle", () => {
     } finally { await upgraded.close(); }
   });
 
+  it("copies a nested legacy DB through an idempotent page duplication", async () => {
+    const f = fixture();
+    const root: Page = {
+      id: "parent", title: "Source", doc: doc("parent"), kind: "page", database: null,
+      parentId: null, position: 1, revision: 0, deletedAt: null, favorite: false,
+      cover: "", icon: "📄", createdAt: 0, updatedAt: 0,
+    };
+    const old = await oldDatabase(f.indexedDB, root);
+    const database = { ...emptyDatabase(), rows: [legacyVersionRow] };
+    await transact(old, ["pages"], "readwrite", async (tx) => {
+      await idbRequest(tx.objectStore("pages").add({ ...root, id: "child-db", kind: "database",
+        parentId: root.id, title: "Inline DB", database }));
+    });
+    old.close();
+    const upgraded = await f.open();
+    try {
+      const operation = preparePageDuplication(root.id, 0);
+      const result = await upgraded.request<PageOperationResult>({ type: "page:commit", operation });
+      expect(result.status).toBe("applied");
+      expect(await upgraded.request({ type: "page:resolve", operation })).toEqual(result);
+      expect((await load(upgraded.request)).pages.filter((p) => p.parentId === result.page?.id))
+        .toMatchObject([{ title: "Inline DB", database }]);
+    } finally { await upgraded.close(); }
+  });
+
   it("reports a blocked upgrade, cancels it when unblocked, and closes on versionchange", async () => {
     const f = fixture();
     const old = await oldDatabase(f.indexedDB);

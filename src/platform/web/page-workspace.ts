@@ -28,6 +28,15 @@ type Setting = { key: string; value: string };
 const draftKey = "current";
 const readOnlyMessage = "書き込み権限を取得できません。別のタブを閉じるか、対応するブラウザで開いてください。";
 
+function guardUnregisteredSubtree(owners: Set<string>) {
+  return (page: Page) => {
+    assertPage(page);
+    if (owners.has(page.id)) refuse("登録済みデータベースを含むページは操作できません。");
+    if (page.kind === "database" && !databaseDataSchema.safeParse(page.database).success)
+      refuse("旧形式 DB の保存内容を確認できません。");
+  };
+}
+
 async function acquireWriter(locks: Pick<LockManager, "request"> | undefined, name: string) {
   if (!locks) return undefined;
   return new Promise<(() => Promise<void>) | undefined>((resolve, reject) => {
@@ -215,10 +224,12 @@ export async function openWebPageWorkspace(options: {
   });
   function pageCommand(operation: PageOperation, commit: boolean): Promise<PageOperationResult> {
     return withReceipt(operation, commit ? databaseStores : [], pageResult, commit ? async (tx, op, fingerprint) => {
-      const tree = await new WebRecords(tx).pageTree();
+      const repo = new WebRecords(tx);
+      const tree = await repo.pageTree();
       const command = op.command;
+      if (command.kind === "duplicatePage") assertLive(tree.byId.get(command.pageId));
       const pages = command.kind === "createPage" ? [tree.create(command.parentId, command.title, command.doc)] :
-        tree.duplicate(command.pageId, command.revision);
+        tree.duplicate(command.pageId, command.revision, guardUnregisteredSubtree(new Set(await repo.ownerIds())));
       await writePages(tx, pages, true);
       return { ...pageResult(op, fingerprint, "applied"), page: pages[0] };
     } : undefined);
@@ -327,13 +338,7 @@ export async function openWebPageWorkspace(options: {
       return kind === "trash" ? undefined : next.page;
     }
     const [tree, ownerIds] = await Promise.all([repo.pageTree(), repo.ownerIds()]);
-    const owners = new Set(ownerIds);
-    const pages = tree[kind](id, revision, (page) => {
-      assertPage(page);
-      if (owners.has(page.id)) refuse("登録済みデータベースを含むページは操作できません。");
-      if (page.kind === "database" && !databaseDataSchema.safeParse(page.database).success)
-        refuse("旧形式 DB の保存内容を確認できません。");
-    });
+    const pages = tree[kind](id, revision, guardUnregisteredSubtree(new Set(ownerIds)));
     await writePages(tx, pages, kind === "duplicate");
     return kind === "duplicate" ? pages[0] : undefined;
   });
