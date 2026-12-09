@@ -1177,7 +1177,7 @@ export function App({
     creatingRows.current.add(ownerId);
     redrawSessions((n) => n + 1);
     try {
-      const seq = databases.current.createRecord(database.handle, input.title, input.values);
+      const seq = databases.current.createRecord(database.handle, input.title, input.values, input.parent);
       await databases.current.flush(ownerId);
       const saved = databases.current.get(ownerId)?.lastResult;
       if (!saved?.record || saved.seq !== seq) throw new Error("行の追加結果を確認してください。");
@@ -1185,14 +1185,17 @@ export function App({
     }
     finally {creatingRows.current.delete(ownerId); redrawSessions((n) => n + 1);}
   }
-  function recordActions(owner: string): Pick<DatabaseCallbacks, "trashRecord" | "restoreRecord" | "duplicateRecord"> {
-    async function changeRecord<T>(type: "record:trash" | "record:duplicate" | "record:restore", id: string, observed: number) {
+  function recordActions(owner: string) {
+    async function changeRecord<T>(type: "record:trash" | "record:duplicate" | "record:restore" | "record:reparent",
+      id: string, observed: number, parentRecordId: string | null = null) {
       const installed = sessions.current.get(id);
       if (installed && (installed.record?.databasePageId !== owner || installed.baseRevision !== observed))
         throw new Error("レコードの版が変わりました。");
       return workspaceAction(async () => {
         const revision = sessions.current.get(id)?.baseRevision ?? observed;
         try {
+          if (type === "record:reparent")
+            return await api<T>({type, databasePageId: owner, pageId: id, revision, parentRecordId});
           return await api<T>({type, databasePageId: owner, pageId: id, revision});
         } finally {
           if (recordViewRef.current?.owner === owner) closeRecord();
@@ -1202,9 +1205,11 @@ export function App({
       });
     }
     return {
-      trashRecord: (id, rev) => changeRecord<void>("record:trash", id, rev),
-      duplicateRecord: (id, rev) => changeRecord<RecordProjection>("record:duplicate", id, rev),
-      restoreRecord: (id, rev) => changeRecord<RecordProjection>("record:restore", id, rev),
+      trashRecord: (id: string, rev: number) => changeRecord<void>("record:trash", id, rev),
+      duplicateRecord: (id: string, rev: number) => changeRecord<RecordProjection>("record:duplicate", id, rev),
+      restoreRecord: (id: string, rev: number) => changeRecord<RecordProjection>("record:restore", id, rev),
+      reparentRecord: (id: string, rev: number, parent: string | null) =>
+        changeRecord<RecordProjection>("record:reparent", id, rev, parent),
     };
   }
   function confirmPurge(target?: Page) {

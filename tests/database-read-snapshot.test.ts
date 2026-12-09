@@ -390,7 +390,7 @@ it("decodes only the target database when 10k unrelated Pages surround it", () =
     expect(statements.filter((sql) => /FROM pages\b/.test(sql)))
       .toEqual(Array(3).fill("SELECT data FROM pages WHERE id=?"));
     expect(statements.filter((sql) => /FROM record_memberships\b/.test(sql)))
-      .toEqual(["SELECT page_id,database_page_id,values_json FROM record_memberships WHERE database_page_id=? ORDER BY position,page_id"]);
+      .toEqual(["SELECT page_id,database_page_id,values_json,NULL AS parent_record_id FROM record_memberships WHERE database_page_id=? ORDER BY position,page_id"]);
     expect(f.store.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='record_memberships_database'").get())
       .toBeDefined();
     expect(JSON.stringify(f.store.db.prepare(

@@ -20,7 +20,8 @@ import type {
   WorkspaceBackupManifest,
   WorkspaceInventory,
 } from "../shared/workspace-backup";
-import { validateRecordStoreVersion } from "./record-version";
+import { recordParentColumn, validateRecordStoreVersion } from "./record-version";
+import { assertRecordHierarchy, type RecordParent } from "../shared/record-hierarchy";
 import { validateV5WorkspaceSchema } from "./schema-startup";
 
 const FORMAT = "folio-workspace-backup";
@@ -399,8 +400,10 @@ const RECORD_TABLE_SHAPES: Record<
   ],
 };
 
-function validateRecordTableShapes(db: DatabaseSync): void {
-  for (const [table, expected] of Object.entries(RECORD_TABLE_SHAPES)) {
+function validateRecordTableShapes(db: DatabaseSync, hierarchy: boolean): void {
+  for (const [table, base] of Object.entries(RECORD_TABLE_SHAPES)) {
+    const expected = table === "record_memberships" && hierarchy
+      ? [...base, ["parent_record_id", "TEXT", 0, 0] as const] : base;
     const actual = tableColumns(db, table);
     if (
       actual.length !== expected.length ||
@@ -429,7 +432,8 @@ function validateRecordRelationships(
     throw new Error("Incomplete or unsupported record store");
   const marked = tableExists(db, "folio_record_schema");
   if (marked || storeVersion >= 4) validateRecordStoreVersion(db);
-  if (present.length === names.length) validateRecordTableShapes(db);
+  const parentColumn = recordParentColumn(db);
+  if (present.length === names.length) validateRecordTableShapes(db, marked && parentColumn !== "NULL");
   if (!present.length) {
     if (marked) throw new Error("Incomplete or unsupported record store");
     return;
@@ -456,15 +460,17 @@ function validateRecordRelationships(
 
   const members = db
     .prepare(
-      "SELECT page_id,database_page_id,position,values_json FROM record_memberships ORDER BY page_id",
+      `SELECT page_id,database_page_id,position,values_json,${parentColumn} AS parent_record_id FROM record_memberships ORDER BY page_id`,
     )
     .all() as {
     page_id: unknown;
     database_page_id: unknown;
     position: unknown;
     values_json: unknown;
+    parent_record_id: unknown;
   }[];
   const memberOwners = new Map<string, string>();
+  const hierarchy: RecordParent[] = [];
   for (const row of members) {
     if (
       typeof row.page_id !== "string" ||
@@ -485,7 +491,12 @@ function validateRecordRelationships(
       throw new Error("Invalid record position");
     parseRecordValues(row.values_json, "record values");
     memberOwners.set(row.page_id, row.database_page_id);
+    const parent = row.parent_record_id;
+    if (parent !== null && (typeof parent !== "string" || !parent))
+      throw new Error("Invalid record parent");
+    hierarchy.push({ pageId: row.page_id, databasePageId: row.database_page_id, parentRecordId: parent });
   }
+  assertRecordHierarchy(hierarchy);
 
   const versionIds = new Set(
     (

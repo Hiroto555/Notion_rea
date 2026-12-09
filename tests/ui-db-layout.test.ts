@@ -311,6 +311,19 @@ function hasSearchFocusEffect(file: ts.SourceFile): boolean {
 }
 
 describe("registered database operation row", () => {
+  it("shows a nonmatching ancestor as context without counting it in the table summary", () => {
+    const view = makeView();
+    view.filterText = "matching";
+    const rows = [
+      record("parent", {title: "Project"}),
+      record("child", {title: "Matching task", parentRecordId: "parent"}),
+    ];
+    const html = renderToStaticMarkup(createElement(DatabasePresentation, {
+      value: projection(view, rows), callbacks, databasePageId: "db-projects",
+    }));
+    expect(html).toContain('class="r3-record-context">祖先<');
+    expect(html).toContain('class="r3-summary-count">1 件<');
+  });
   it("keeps a non-empty saved search visible while an empty one is a disclosure", () => {
     const emptyView = makeView();
     emptyView.filterText = "";

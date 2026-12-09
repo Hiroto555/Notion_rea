@@ -83,6 +83,7 @@ const EXPECTED = {
   "migration:commit": "write",
   "record:create": "write",
   "record:patch": "write",
+  "record:reparent": "write",
   "record:pageUpdate": "write",
   "record:trash": "write",
   "record:restore": "write",
@@ -102,9 +103,9 @@ const ROWS = Object.entries(EXPECTED) as [RequestType, StorageAction][];
 
 describe("request storage policy", () => {
   it("classifies every Request type exactly once", () => {
-    expect(ROWS).toHaveLength(93);
+    expect(ROWS).toHaveLength(94);
     expect(new Set(ROWS.map(([type]) => type)).size).toBe(ROWS.length);
-    expect(ROWS.filter(([, action]) => action === "write")).toHaveLength(29);
+    expect(ROWS.filter(([, action]) => action === "write")).toHaveLength(30);
     expect(ROWS.filter(([, action]) => action === "checkpoint")).toHaveLength(9);
     for (const [type, action] of ROWS)
       expect(storageActionForRequest(type)).toBe(action);

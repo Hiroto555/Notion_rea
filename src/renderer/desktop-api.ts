@@ -324,6 +324,9 @@ function snapshotRecord(value: unknown): boolean {
     return false;
   if (typeof record.title !== "string" || typeof record.icon !== "string")
     return false;
+  if (record.parentRecordId != null &&
+      (typeof record.parentRecordId !== "string" || !record.parentRecordId ||
+        record.parentRecordId === record.pageId)) return false;
   if (record.deletedAt !== null && !time(record.deletedAt)) return false;
   const values = ownRecord(record.values);
   if (values === null) return false;

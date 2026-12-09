@@ -27,7 +27,7 @@ import {
 import { isLosslessDatabaseData } from "../database/strict-database";
 import { Store } from "./store";
 import { RecordRepository } from "./record-repository";
-import { markRecordStoreVersion } from "./record-version";
+import { databaseHasRecordHierarchy, markRecordStoreVersion } from "./record-version";
 import { privatePersistencePort, type NativePrivateSqliteLease, type NativePrivateFile,
   type NativePrivateIdentity } from "../platform/private-persistence";
 
@@ -582,6 +582,8 @@ function exportPortableGeneration(
   }
   const addOwner = (id: string) => {
     if (dbIds.has(id)) return;
+    if (databaseHasRecordHierarchy(store.db, id))
+      throw new Error("この復旧形式ではサブアイテムを保持できません。ワークスペースの完全バックアップを使用してください。");
     assertRawDatabaseSafe(id);
     const db = store.get(id);
     if (

@@ -112,6 +112,19 @@ export function visibleRecords(display: DatabaseDisplay): RecordProjection[] {
   });
 }
 
+export function sortedTableRecords(display: DatabaseDisplay): RecordProjection[] {
+  const { data, view } = display;
+  return visibleRecords({
+    ...display,
+    data: {
+      ...data,
+      filter: "",
+      views: data.views.map(candidate => candidate.id === view.id
+        ? { ...candidate, filterText: "", filter: {...view.filter, conditions: []} } : candidate),
+    },
+  });
+}
+
 export function recordIsVisible(
   display: DatabaseDisplay,
   pageId: string,

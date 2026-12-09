@@ -1,13 +1,20 @@
+import { assertRecordHierarchy } from "../shared/record-hierarchy";
+
 export type ConflictRecordChange = "added" | "deleted" | "changed";
 
 export type ConflictRecordSide = {
   databasePageId: string;
+  parentRecordId: string | null;
   title: string;
   deletedAt: number | null;
   position: number;
   values: string;
   valuesTruncated: boolean;
 };
+
+export function conflictRecordParentText(row: ConflictRecordSide): string {
+  return `親レコード: ${row.parentRecordId ?? "なし"}`;
+}
 
 export type ConflictRecordDifference = {
   pageId: string;
@@ -40,6 +47,7 @@ const MAX_PAGE_ID = 500;
 type ParsedRecordMembership = {
   pageId: string;
   databasePageId: string;
+  parentRecordId: string | null;
   title: string;
   deletedAt: number | null;
   position: number;
@@ -48,6 +56,7 @@ type ParsedRecordMembership = {
 };
 
 type CheckpointShape = {
+  version?: number;
   payload?: { tables?: { pages?: unknown; record_memberships?: unknown } };
 };
 
@@ -105,7 +114,9 @@ function memberships(
   } catch {
     throw new Error("invalid-candidate-record-memberships");
   }
-  const tables = (parsed as CheckpointShape | null)?.payload?.tables;
+  const checkpoint = parsed as CheckpointShape | null;
+  const tables = checkpoint?.payload?.tables;
+  const withParent = checkpoint?.version === 2;
   const rows = tables?.record_memberships;
   if (!Array.isArray(rows) || !Array.isArray(tables?.pages))
     throw new Error("invalid-candidate-record-memberships");
@@ -123,10 +134,11 @@ function memberships(
   }
   const result = new Map<string, ParsedRecordMembership>();
   for (const row of rows) {
-    if (!Array.isArray(row) || row.length !== 4)
+    if (!Array.isArray(row) || row.length !== (withParent ? 5 : 4))
       throw new Error("invalid-candidate-record-membership");
     const pageId = requirePageId(row[0]);
     const databasePageId = requirePageId(row[1]);
+    const parentRecordId = withParent && row[4] !== null ? requirePageId(row[4]) : null;
     const position = row[2];
     if (
       typeof position !== "number" ||
@@ -145,8 +157,9 @@ function memberships(
       throw new Error("invalid-candidate-record-membership");
     const page = pages.get(pageId);
     if (!page) throw new Error("invalid-candidate-record-page");
-    result.set(pageId, { pageId, databasePageId, position, valuesJson, valuesSignature, ...page });
+    result.set(pageId, { pageId, databasePageId, parentRecordId, position, valuesJson, valuesSignature, ...page });
   }
+  assertRecordHierarchy([...result.values()]);
   return result;
 }
 
@@ -166,6 +179,7 @@ function side(row: ParsedRecordMembership): ConflictRecordSide {
   const safe = excerpt(row.valuesJson);
   return {
     databasePageId: row.databasePageId,
+    parentRecordId: row.parentRecordId,
     title: row.title,
     deletedAt: row.deletedAt,
     position: row.position,
@@ -189,6 +203,7 @@ export function compareConflictRecords(
       left &&
       right &&
       left.databasePageId === right.databasePageId &&
+      left.parentRecordId === right.parentRecordId &&
       left.position === right.position &&
       left.title === right.title &&
       (left.deletedAt === null) === (right.deletedAt === null) &&

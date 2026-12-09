@@ -348,6 +348,7 @@ it("classifies every request and enforces the read/checkpoint/write guard before
     "record:restore": "write",
     "record:duplicate": "write",
     "record:patch": "write",
+    "record:reparent": "write",
     "create": "write",
     "update": "write",
     "move": "write",

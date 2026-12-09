@@ -89,6 +89,7 @@ const REQUEST_STORAGE_ACTIONS = {
   "migration:commit": "write",
   "record:create": "write",
   "record:patch": "write",
+  "record:reparent": "write",
   "record:pageUpdate": "write",
   "record:trash": "write",
   "record:restore": "write",
