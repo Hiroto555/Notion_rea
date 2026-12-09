@@ -68,6 +68,17 @@ function validValues(values: unknown): asserts values is Values {
     refuse("レコード値の形式またはサイズが不正です。");
 }
 
+// Old snapshots can outlive a column or its type. Keep their original cells,
+// including unclassified ones, without applying current edit-time coercions.
+export function preservedValues(settings: DatabaseSettings, values: unknown): Values {
+  validValues(values);
+  for (const property of settings.properties)
+    if (property.type === "attachment" && Object.hasOwn(values, property.id) &&
+        !isAttachmentReference(values[property.id]))
+      refuse("履歴の添付参照が不正です。原本を保持しています。");
+  return values;
+}
+
 export function mergeValues(settings: DatabaseSettings, base: Values, patch: Record<string, FilterValue | null>): Values {
   const values = new Map(Object.entries(base));
   const properties = new Map(settings.properties.map((property) => [property.id, property]));

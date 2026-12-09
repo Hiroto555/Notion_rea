@@ -183,6 +183,10 @@ it("matches SQLite for record history and transactional property changes, includ
     expect(changed.status, changed.message).toBe("applied");
     expect(changed.records?.[0].record).toMatchObject({ revision: 4, values: { estimate: "4" } });
     expect(changed.page?.revision).toBe(1);
+    const [beforeConversion] = await versionList(request, record.pageId);
+    await request({ type: "restoreVersion", id: record.pageId, versionId: beforeConversion.id,
+      databasePageId: owner.id, revision: 4 });
+    expect((await recordRead(request, record.pageId)).record.values.estimate).toBe(4);
     return { database: normalized((await read(request, owner.id)).database),
       versions: (await versionList(request, record.pageId)).map(({ id: _, createdAt: _created, pageId: _page, ...v }) => v) };
   }

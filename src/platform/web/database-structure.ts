@@ -10,7 +10,7 @@ import { databaseDataSchema, databaseSettingsSchema, isDocument, type Page } fro
 import { idbRequest, type StoreName } from "./indexeddb";
 import { assertNoLocalAssets, assertPage, assertRevision, newPage, nextRevision, PageInputError } from "./ordinary-pages";
 import {
-  databaseStores, databaseWriteStores, mergeValues, projection, putPage, refuse, WebRecords, writeVersion, type Member, type WebVersion,
+  databaseStores, databaseWriteStores, preservedValues, projection, putPage, refuse, WebRecords, writeVersion, type Member, type WebVersion,
 } from "./record-store";
 
 type Run = <T>(names: StoreName[], mode: "readonly" | "readwrite", body: (tx: IDBTransaction) => Promise<T>) => Promise<T>;
@@ -44,7 +44,7 @@ function legacyPlan(source: LegacySource, id: string) {
     const parsed = databaseDataSchema.safeParse(value);
     if (parsed.success) {
       try {
-        for (const row of parsed.data.rows) mergeValues(parsed.data, {}, row.values);
+        for (const row of parsed.data.rows) preservedValues(parsed.data, row.values);
         return parsed.data;
       } catch (error) {
         issues.push({ pageId: id, versionId, reason: message(error) });
@@ -232,7 +232,7 @@ export async function restoreDatabaseVersion(tx: IDBTransaction, id: string, ver
       if (!pageId) refuse("旧レコード ID がありません。");
       const old = rowById.get(pageId);
       if (!old && await repository.page(pageId)) refuse("旧レコード ID が他のページと衝突しています。");
-      const values = mergeValues(settings, {}, snapshot.values);
+      const values = preservedValues(settings, snapshot.values);
       changed.push({
         page: old ? { ...old.page, title: snapshot.title, deletedAt: null, revision: nextRevision(old.page), updatedAt: now }
           : { ...newPage(null, position, snapshot.title), id: pageId },
@@ -247,11 +247,9 @@ export async function restoreDatabaseVersion(tx: IDBTransaction, id: string, ver
       changed.push({ page: { ...old.page, deletedAt: now, revision: nextRevision(old.page), updatedAt: now }, member: old.member, old });
     }
   }
-  // Do not switch column types underneath newer live rows omitted by an old snapshot.
   const replaced = new Set(changed.map((row) => row.page.id));
   for (const row of rows) {
-    if (row.page.deletedAt === null && !replaced.has(row.page.id))
-      mergeValues(settings, {}, row.member.values);
+    if (!replaced.has(row.page.id)) preservedValues(settings, row.member.values);
   }
   await writeVersion(tx, page, { force: true });
   for (const entry of changed) {

@@ -16,7 +16,7 @@ import { createWebRequestRouter, type WebDatabaseRequestHandlers, type WebPageRe
 import { idbRequest, openDatabase, saveReceiptIndex, transact, verifyDatabase, type StoreName } from "./indexeddb";
 import { assertLive, assertPage, editedMetadata, editedPage, PageInputError } from "./ordinary-pages";
 import {
-  databaseStores, databaseWriteStores, mergeValues, putPage, refuse, WebRecords, writeVersion, type WebVersion,
+  databaseStores, databaseWriteStores, preservedValues, putPage, refuse, WebRecords, writeVersion, type WebVersion,
 } from "./record-store";
 import { restoreDatabaseVersion, structuralHandlers } from "./database-structure";
 import { purgeWebTrash } from "./purge-trash";
@@ -142,7 +142,7 @@ export async function openWebPageWorkspace(options: {
       const { database, ...metadata } = patch;
       const data = database === undefined ? before : databaseDataSchema.safeParse(database);
       if (!before.success || !data.success) refuse("旧形式 DB を安全に保存できません。");
-      for (const row of data.data.rows) mergeValues(data.data, {}, row.values);
+      for (const row of data.data.rows) preservedValues(data.data, row.values);
       return edit(tx, old, { ...editedMetadata(old, revision, metadata), database: data.data }, patch);
     }
     return edit(tx, old, editedPage(old, revision, patch), patch);
@@ -408,7 +408,7 @@ export async function openWebPageWorkspace(options: {
         if (revision === undefined || version.record?.databasePageId !== member.databasePageId)
           refuse("レコードの版または所属が一致しません。");
         const next = editedMetadata(page, revision, patch);
-        const values = mergeValues(data, {}, version.record.values);
+        const values = preservedValues(data, version.record.values);
         await writeVersion(tx, page, { member, force: true });
         await Promise.all([putPage(tx, next), repo.putMember({ ...member, values })]);
         return next;
@@ -421,7 +421,7 @@ export async function openWebPageWorkspace(options: {
         if (old.deletedAt !== null) refuse("削除済みのページです。");
         const database = databaseDataSchema.safeParse(version.database);
         if (!database.success) refuse("完全な DB 履歴がありません。");
-        for (const row of database.data.rows) mergeValues(database.data, {}, row.values);
+        for (const row of database.data.rows) preservedValues(database.data, row.values);
         const next = { ...editedMetadata(old, revision ?? old.revision, patch), database: database.data };
         return edit(tx, old, next, patch, true);
       }
