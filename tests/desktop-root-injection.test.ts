@@ -54,11 +54,11 @@ const folioAccesses = (file: ts.SourceFile): ts.PropertyAccessExpression[] =>
 
 it("keeps preload and observation discovery in the desktop entry and its observation adapter", () => {
   const renderer = "src/renderer";
-  const sourceFiles = readdirSync(resolve(root, renderer), { recursive: true })
+  const sourceFiles = readdirSync(resolve(root, renderer), { recursive: true, encoding: "utf8" })
     .filter((file) => /\.tsx?$/.test(file));
   for (const file of sourceFiles) {
     if (file === "main.tsx" || file === "checkpoint-observation.ts") continue;
-    const source = read(resolve(root, renderer, file));
+    const source = read(resolve(renderer, file));
     expect(source, file).not.toMatch(/(?:window|globalThis)\s*(?:\.\s*folio\b|\[\s*["']folio["']\s*\])/);
     expect(source, file).not.toMatch(/\bfolioCheckpointObservation(?:Config)?\b/);
   }
