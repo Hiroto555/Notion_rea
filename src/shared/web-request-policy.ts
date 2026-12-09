@@ -150,6 +150,10 @@ type WebRequestHandlers = {
   readonly [K in WebRequestType]?: (request: Request & { type: K }) => Promise<unknown>;
 };
 
+export type WebPageRequestHandlers = Required<Pick<WebRequestHandlers, {
+  [K in WebRequestType]: (typeof webPrivateRequestPolicy)[K] extends "local-pages" ? K : never;
+}[WebRequestType]>>;
+
 export class UnsupportedWebRequestError extends Error {
   readonly code = "UNSUPPORTED_WEB_REQUEST";
   constructor(readonly requestType: Request["type"]) {
