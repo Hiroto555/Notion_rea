@@ -18,6 +18,7 @@ type Draft = { key: "current"; generation: number; snapshot: CrashRecoverySnapsh
 type Setting = { key: string; value: string };
 
 const draftKey = "current";
+const versionMinIntervalMs = 120_000; // Match the desktop workspace autosave interval.
 const readOnlyMessage = "書き込み権限を取得できません。別のタブを閉じるか、対応するブラウザで開いてください。";
 
 async function acquireWriter(locks: Pick<LockManager, "request"> | undefined, name: string) {
@@ -115,12 +116,16 @@ export async function openWebPageWorkspace(options: {
     return tx.objectStore("versions").index("pageId");
   }
 
-  async function edit(tx: IDBTransaction, old: Page, next: Page, patch: PagePatch): Promise<Page> {
+  async function edit(tx: IDBTransaction, old: Page, next: Page, patch: PagePatch, forceVersion = false): Promise<Page> {
     if (patch.title !== undefined || patch.doc !== undefined) {
       const versions = tx.objectStore("versions");
-      await idbRequest(versions.add({ pageId: old.id, title: old.title, doc: old.doc, database: null, createdAt: next.updatedAt }));
       const keys = await idbRequest(versionIndex(tx).getAllKeys(old.id));
-      await Promise.all(keys.slice(0, Math.max(0, keys.length - 100)).map((key) => idbRequest(versions.delete(key))));
+      const last = forceVersion || !keys.length ? undefined : await idbRequest<Version | undefined>(versions.get(keys.at(-1)!));
+      const elapsed = last ? next.updatedAt - last.createdAt : undefined;
+      if (elapsed === undefined || elapsed < 0 || elapsed >= versionMinIntervalMs) {
+        await idbRequest(versions.add({ pageId: old.id, title: old.title, doc: old.doc, database: null, createdAt: next.updatedAt }));
+        await Promise.all(keys.slice(0, Math.max(0, keys.length - 99)).map((key) => idbRequest(versions.delete(key))));
+      }
     }
     await idbRequest(tx.objectStore("pages").put(next));
     return next;
@@ -280,7 +285,7 @@ export async function openWebPageWorkspace(options: {
             !isDocument(version.doc) || typeof version.title !== "string" || version.title.length > 500)
           throw new Error("対応する履歴がありません。");
         const patch = { title: version.title, doc: version.doc };
-        return edit(tx, old, editedPage(old, revision ?? old.revision, patch), patch);
+        return edit(tx, old, editedPage(old, revision ?? old.revision, patch), patch, true);
       });
     },
     purgeTrash: ({ id, expected }) => run(["pages", "versions"], "readwrite", async (tx) => {

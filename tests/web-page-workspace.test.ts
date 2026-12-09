@@ -170,7 +170,7 @@ describe("IndexedDB workspace lifecycle", () => {
 describe("ordinary pages", () => {
   it("matches SQLite on the same ordinary-page lifecycle fixture", async () => {
     const directory = mkdtempSync(join(tmpdir(), "folio-page-parity-"));
-    const sqlite = new Store(join(directory, "workspace.sqlite"));
+    const sqlite = new Store(join(directory, "workspace.sqlite"), { versionMinIntervalMs: 120_000 });
     const web = await fixture().open();
     const [{ id: seed }] = (await load(web.request)).pages;
     await web.request({ type: "trash", id: seed });
@@ -276,6 +276,27 @@ describe("ordinary pages", () => {
     await expect(web.request({ type: "attach" })).rejects.toMatchObject({ code: "UNSUPPORTED_WEB_REQUEST" });
     await expect(web.request({ type: "update", id: page.id, revision: 0, patch: { cover: "blob:temporary" } })).rejects.toThrow("添付");
     await expect(web.request({ type: "move" } as Request)).rejects.toThrow(TypeError);
+    await web.close();
+  });
+
+  it("coalesces frequent autosaves without losing restore points or the pre-restore version", async () => {
+    const web = await fixture().open();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    let page = await create(web.request, "Original");
+    const autosave = async (title: string) => {
+      const result = await web.request<SaveResult>({ type: "save:commit", operation: saveOperation(page, title) });
+      page = result.page!;
+    };
+    await autosave("First edit");
+    clock.mockReturnValue(2_000);
+    await autosave("Second edit");
+    clock.mockReturnValue(121_000);
+    await autosave("Third edit");
+    const versions = () => web.request<Version[]>({ type: "versions", id: page.id });
+    const history = await versions();
+    expect(history.map(({ title }) => title)).toEqual(["Second edit", "Original"]);
+    await web.request({ type: "restoreVersion", id: page.id, versionId: history[1].id, revision: page.revision });
+    expect((await versions()).map(({ title }) => title)).toEqual(["Third edit", "Second edit", "Original"]);
     await web.close();
   });
 });
