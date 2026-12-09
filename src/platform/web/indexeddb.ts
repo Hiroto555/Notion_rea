@@ -1,6 +1,6 @@
 import { newPage } from "./ordinary-pages";
 
-export const WORKSPACE_DB_VERSION = 2;
+export const WORKSPACE_DB_VERSION = 3;
 const stores = ["pages", "settings", "versions", "receipts", "drafts", "meta"] as const;
 export type StoreName = (typeof stores)[number];
 export const saveReceiptIndex = "savePageSession";
@@ -15,6 +15,16 @@ function validPageLayout(tx: IDBTransaction): boolean {
     tx.objectStore("settings").keyPath === "key" &&
     versions.keyPath === "id" && versions.autoIncrement &&
     versions.index("pageId").keyPath === "pageId" && !versions.index("pageId").unique;
+}
+
+function validRecoveryLayout(tx: IDBTransaction): boolean {
+  return tx.objectStore("meta").keyPath === "key" &&
+    JSON.stringify(tx.objectStore("receipts").keyPath) === '["lane","id"]' &&
+    tx.objectStore("drafts").keyPath === "key";
+}
+
+function validReceiptIndex(index: IDBIndex): boolean {
+  return !index.unique && JSON.stringify(index.keyPath) === JSON.stringify(saveReceiptKeyPath);
 }
 
 export function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
@@ -65,13 +75,36 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
         return;
       }
       const tx = request.transaction!;
+      const refuseOldLayout = () => {
+        refusal = new Error("旧版のワークスペースの形式を確認できません。保存データは変更していません。");
+        tx.abort();
+      };
       if (oldVersion === 1) {
         try {
           if (db.objectStoreNames.length !== 3 || !validPageLayout(tx))
             throw new Error("Invalid page store layout");
         } catch {
-          refusal = new Error("旧版のワークスペースの形式を確認できません。保存データは変更していません。");
-          tx.abort();
+          refuseOldLayout();
+          return;
+        }
+      }
+      if (oldVersion === 2) {
+        try {
+          const receipts = tx.objectStore("receipts");
+          if (db.objectStoreNames.length !== stores.length || !validPageLayout(tx) || !validRecoveryLayout(tx) ||
+              (receipts.indexNames.contains(saveReceiptIndex) && !validReceiptIndex(receipts.index(saveReceiptIndex)))) {
+            refuseOldLayout();
+            return;
+          }
+          const marker = tx.objectStore("meta").get(format.key);
+          marker.onsuccess = () => {
+            if (marker.result?.value !== format.value) refuseOldLayout();
+            else if (!receipts.indexNames.contains(saveReceiptIndex))
+              receipts.createIndex(saveReceiptIndex, saveReceiptKeyPath);
+          };
+          return;
+        } catch {
+          refuseOldLayout();
           return;
         }
       }
@@ -82,11 +115,11 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
           .createIndex("pageId", "pageId");
       }
       if (oldVersion < 2) {
-        db.createObjectStore("receipts", { keyPath: ["lane", "id"] })
-          .createIndex(saveReceiptIndex, saveReceiptKeyPath);
+        db.createObjectStore("receipts", { keyPath: ["lane", "id"] });
         db.createObjectStore("drafts", { keyPath: "key" });
         db.createObjectStore("meta", { keyPath: "key" }).add(format);
       }
+      tx.objectStore("receipts").createIndex(saveReceiptIndex, saveReceiptKeyPath);
       // The seed belongs to creation, never to opening or upgrading an
       // existing workspace (even if the user has removed every page).
       if (oldVersion === 0) {
@@ -110,10 +143,8 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
 
 export function verifyDatabase(db: IDBDatabase): Promise<void> {
   return transact(db, [...stores], "readonly", async (tx) => {
-    if (!validPageLayout(tx) || tx.objectStore("meta").keyPath !== "key" ||
-        JSON.stringify(tx.objectStore("receipts").keyPath) !== '["lane","id"]' ||
-        JSON.stringify(tx.objectStore("receipts").index(saveReceiptIndex).keyPath) !== JSON.stringify(saveReceiptKeyPath) ||
-        tx.objectStore("drafts").keyPath !== "key" ||
+    if (!validPageLayout(tx) || !validRecoveryLayout(tx) ||
+        !validReceiptIndex(tx.objectStore("receipts").index(saveReceiptIndex)) ||
         (await idbRequest(tx.objectStore("meta").get(format.key)))?.value !== format.value)
       throw new Error("ワークスペースの形式を確認できません。保存データは変更していません。");
   });

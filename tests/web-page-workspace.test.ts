@@ -8,7 +8,7 @@ import { idbRequest, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/
 import { openWebPageWorkspace } from "../src/platform/web/page-workspace";
 import { emptyCrashRecoverySnapshot, type CrashRecoveryRead } from "../src/shared/crash-recovery";
 import { preparePageCreation, preparePageDuplication, type PageOperationResult } from "../src/shared/page-operation";
-import type { SaveOperation, SaveResult } from "../src/shared/save-contract";
+import { operationFingerprint, type SaveOperation, type SaveResult } from "../src/shared/save-contract";
 import type { Doc, Page, Request, Snapshot, Version } from "../src/shared/types";
 import type { SearchResultPage } from "../src/shared/search-snippet";
 
@@ -85,7 +85,7 @@ describe("IndexedDB workspace lifecycle", () => {
     await empty.close();
   });
 
-  it("upgrades a v1 workspace without reseeding or losing data", async () => {
+  it.each([1, 2])("upgrades a v%s workspace without reseeding or losing data", async (oldVersion) => {
     const f = fixture();
     const legacy: Page = {
       id: "legacy", doc: doc("body"), title: "title", kind: "page", database: null,
@@ -93,12 +93,38 @@ describe("IndexedDB workspace lifecycle", () => {
       cover: "", icon: "📄", createdAt: 0, updatedAt: 1,
     };
     (await oldDatabase(f.indexedDB, legacy)).close();
+    const operation = saveOperation(legacy, "new");
+    const previousSave = { ...operation, operationId: "older", revision: 0 };
+    const snapshot = emptyCrashRecoverySnapshot();
+    const priorResult: SaveResult = {
+      status: "applied", operationId: previousSave.operationId, pageId: legacy.id,
+      seq: previousSave.seq, sessionId: previousSave.sessionId,
+      fingerprint: await operationFingerprint(previousSave), page: legacy,
+    };
+    if (oldVersion === 2) {
+      const open = f.indexedDB.open(name, 2);
+      open.onupgradeneeded = () => {
+        open.result.createObjectStore("receipts", { keyPath: ["lane", "id"] }).add({
+          lane: "operation", id: priorResult.operationId, fingerprint: priorResult.fingerprint, result: priorResult,
+        });
+        open.result.createObjectStore("drafts", { keyPath: "key" }).add({ key: "current", generation: 1, snapshot });
+        open.result.createObjectStore("meta", { keyPath: "key" }).add({ key: "format", value: "folio-web-workspace" });
+      };
+      (await idbRequest(open)).close();
+    }
     const upgraded = await f.open();
     expect(await load(upgraded.request)).toEqual({ pages: [legacy], settings: { activePage: legacy.id } });
     expect(await upgraded.request({ type: "versions", id: legacy.id })).toMatchObject([{ title: "old title", id: 1 }]);
-    expect(await upgraded.request({ type: "recovery:read" })).toEqual({ status: "empty", generation: 0 });
-    await expect(upgraded.request({ type: "save:commit", operation: saveOperation(legacy, "new") }))
+    expect(await upgraded.request({ type: "recovery:read" })).toEqual(oldVersion === 2 ?
+      { status: "ready", generation: 1, snapshot } : { status: "empty", generation: 0 });
+    if (oldVersion === 2)
+      expect(await upgraded.request({ type: "save:resolve", operation: previousSave })).toEqual(priorResult);
+    await expect(upgraded.request({ type: "save:commit", operation: { ...operation, seq: 2 } }))
       .resolves.toMatchObject({ status: "applied" });
+    if (oldVersion === 2) {
+      const { page: _page, ...compacted } = priorResult;
+      expect(await upgraded.request({ type: "save:resolve", operation: previousSave })).toEqual(compacted);
+    }
     await upgraded.close();
   });
 
