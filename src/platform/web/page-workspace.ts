@@ -424,7 +424,7 @@ export async function openWebPageWorkspace(options: {
       if (old?.kind === "database") {
         assertPage(old);
         if (old.deletedAt !== null) refuse("削除済みのページです。");
-        const database = databaseDataSchema.safeParse(version.database);
+        const database = databaseDataSchema.safeParse(version.database ?? old.database);
         if (!database.success) refuse("完全な DB 履歴がありません。");
         for (const row of database.data.rows) preservedValues(database.data, row.values);
         const next = { ...editedMetadata(old, revision ?? old.revision, patch), database: database.data };

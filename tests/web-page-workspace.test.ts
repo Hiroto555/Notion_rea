@@ -169,6 +169,10 @@ describe("IndexedDB workspace lifecycle", () => {
       await upgraded.request({ type: "trash", id: legacy.id, revision: 2 });
       await upgraded.request({ type: "restore", id: legacy.id, revision: 3 });
       expect((await load(upgraded.request)).pages[0]).toEqual({ ...legacy, revision: 4 });
+      const [bodyOnly] = await upgraded.request<Version[]>({ type: "versions", id: legacy.id });
+      expect(bodyOnly.database).toBeUndefined();
+      await expect(upgraded.request({ type: "restoreVersion", id: legacy.id, versionId: bodyOnly.id, revision: 4 }))
+        .resolves.toMatchObject({ title: "old title", doc: doc("old body"), database: legacy.database, revision: 5 });
     } finally { await upgraded.close(); }
   });
 
