@@ -1,10 +1,8 @@
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { unzipSync, strFromU8 } from "fflate";
-import { MarkdownManager } from "@tiptap/markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ATTACHMENT_MAX_BYTES } from "../src/shared/assets";
 import { emptyCrashRecoverySnapshot } from "../src/shared/crash-recovery";
-import { extensions } from "../src/shared/editor-schema";
 import type { Doc, Page, RecordProjection, Snapshot } from "../src/shared/types";
 import { createWebFiles, type BrowserFilePort } from "../src/platform/web/file-io";
 import { readWebSelection } from "../src/platform/web/active-workspace";
@@ -180,7 +178,7 @@ describe("Web file ports (no DOM)", () => {
     expect(strFromU8(entries[body])).not.toContain("folio-asset:");
     expect(entries["assets/1.png"]).toEqual(new Uint8Array(await png().arrayBuffer()));
 
-    await f.files.exportDocument({ name: "報告", format: "md", content: `![画像](${url})` });
+    await f.files.exportDocument({ name: "報告", format: "md", doc: imageDoc(url) });
     expect(f.port.download.mock.calls[1][0]).toBe("報告.zip");
     await f.files.exportDocument({ name: "報告", format: "json", content: "{}" });
     const json = f.port.download.mock.calls[2][1];
@@ -200,16 +198,26 @@ describe("Web file ports (no DOM)", () => {
   it("bundles a Markdown attachment whose serialized label has escaped brackets", async () => {
     const f = await fixture();
     const { url, name } = await f.files.attachFile(new File(["fixture"], "file [1].txt"));
-    const manager = new MarkdownManager({ extensions: extensions() });
     const doc: Doc = { type: "doc", content: [{ type: "paragraph", content: [{
       type: "text", text: name, marks: [{ type: "link", attrs: { href: url } }],
     }] }] };
-    await f.files.exportDocument({ name: "page", format: "md", content: manager.serialize(doc) });
+    await f.files.exportDocument({ name: "page", format: "md", doc });
     const [filename, content] = f.port.download.mock.calls[0];
     expect(filename).toBe("page.zip");
     const entries = unzipSync(new Uint8Array(await content.arrayBuffer()));
     expect(strFromU8(entries["page.md"])).toContain("(assets/1.txt)");
     expect(strFromU8(entries["assets/1.txt"])).toBe("fixture");
+  });
+
+  it("exports bracket-heavy code as text rather than scanning for apparent attachment links", async () => {
+    const f = await fixture();
+    const code = "[".repeat(100_000) + `[example](${missing})`;
+    await f.files.exportDocument({ name: "code", format: "md", doc: { type: "doc", content: [
+      { type: "codeBlock", content: [{ type: "text", text: code }] },
+    ] } });
+    const [filename, content] = f.port.download.mock.calls[0];
+    expect(filename).toBe("code.md");
+    await expect(content.text()).resolves.toContain(code);
   });
 });
 

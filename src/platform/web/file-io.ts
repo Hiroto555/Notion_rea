@@ -3,7 +3,7 @@ import { MarkdownManager } from "@tiptap/markdown";
 import { exportMarkdown } from "../../document-io/markdown";
 import { extensions } from "../../shared/editor-schema";
 import { FILE_MAX_BYTES, fileFits } from "../../shared/limits";
-import { isAttachmentReference, type AttachedFile } from "../../shared/assets";
+import type { AttachedFile } from "../../shared/assets";
 import type { Doc, Snapshot } from "../../shared/types";
 import { assetReferences, encodeBase64, recordAttachmentUrls, safeDownloadName, type WebAsset } from "./attachments";
 import type { WebWorkspace } from "./page-workspace";
@@ -17,10 +17,10 @@ export interface BrowserFilePort {
   openExternal(url: string): void;
 }
 
-export type WebDocumentInput = { name: string; format: "md" | "html" | "json" | "pdf"; content: string };
+export type WebDocumentInput = { name: string; format: "md" | "html" | "json" | "pdf"; content: string }
+  | { name: string; format: "md"; doc: Doc };
 const webBackupName = "Folio.folio-web.json";
 const typeForFormat = { md: "text/markdown", html: "text/html", json: "application/json" };
-const markdownAssets = /(!?\[(?:\\[^\n]|[^\]\\\n])*\]\(<?)(folio-asset:\/\/[^\s>)]+)(>?)(?=[ \t)])/g;
 
 function mapDocumentAssetUrls(doc: Doc, urls: Map<string, string>): Doc {
   const mapAttrs = (attrs: Doc["attrs"]) => {
@@ -110,25 +110,28 @@ export function createWebFiles(options: {
       return file ? readWebDocument(file) : null;
     },
     readMarkdownFile: (file: File) => readWebDocument(file, true),
-    async exportDocument({ format, name, content }: WebDocumentInput) {
-      if (!fileFits(content)) throw new Error("文書の書き出しは 30 MB までです。");
+    async exportDocument(input: WebDocumentInput) {
+      const { format, name } = input;
       const stem = safeDownloadName(name);
-      if (format === "pdf") return port.print(await port.renderHtml(content, resolve));
-      if (format === "md") {
+      if ("doc" in input) {
         const archive = await assetArchive();
-        const matches = new Map<string, string>();
-        for (const [, , url] of content.matchAll(markdownAssets)) {
-          if (isAttachmentReference(url)) matches.set(url, await archive.addAsset(url, resolve));
+        const urls = new Map<string, string>();
+        for (const { id } of assetReferences(input.doc)) {
+          const url = `folio-asset://${id}`;
+          urls.set(url, await archive.addAsset(url, resolve));
         }
+        const manager = new MarkdownManager({ extensions: extensions() });
+        const markdown = exportMarkdown(name, manager.serialize(mapDocumentAssetUrls(input.doc, urls)));
+        if (!fileFits(markdown)) throw new Error("文書の書き出しは 30 MB までです。");
         if (archive.hasAssets) {
-          const markdown = content.replace(markdownAssets, (match, left, url, right) => {
-            const path = matches.get(url);
-            return path === undefined ? match : left + path + right;
-          });
           archive.put(stem + ".md", strToU8(markdown));
           return port.download(stem + ".zip", archive.blob());
         }
+        return port.download(stem + ".md", new Blob([markdown], { type: typeForFormat.md }));
       }
+      const { content } = input;
+      if (!fileFits(content)) throw new Error("文書の書き出しは 30 MB までです。");
+      if (format === "pdf") return port.print(await port.renderHtml(content, resolve));
       const output = format === "html" ? await port.renderHtml(content, resolve) : content;
       port.download(stem + "." + format, new Blob([output], { type: typeForFormat[format] }));
     },

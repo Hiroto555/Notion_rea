@@ -1996,6 +1996,12 @@ export function App({
       const e = currentEditor();
       if (page.kind === "page" && format !== "json" && !e)
         throw new Error("本文を取得できないため書き出しを停止しました");
+      if (webFiles && format === "md" && e) {
+        await webFiles.exportDocument({ name: page.title, format, doc: e.getJSON() as Doc });
+        setNotice("ダウンロードを開始しました");
+        setMenu(false);
+        return;
+      }
       const content =
         format === "json"
           ? JSON.stringify(page, null, 2)
