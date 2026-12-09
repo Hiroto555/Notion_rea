@@ -72,6 +72,8 @@ describe("Web file ports (no DOM)", () => {
     await expect(f.files.importDocument()).rejects.toThrow("MIME");
     await expect(f.files.importDocument()).rejects.toThrow();
     await expect(f.files.importDocument()).resolves.toEqual({ name: "notes", format: ".md", content: "こんにちは" });
+    await expect(f.files.readMarkdownFile(new File(["body"], "notes.md", { type: "text/html" }))).rejects.toThrow("MIME");
+    await expect(f.files.readMarkdownFile(new File(["body"], "notes.html", { type: "text/html" }))).rejects.toThrow();
   });
 
   it("keeps active attachments inert, confirms registered references and checks stored bytes", async () => {
@@ -150,6 +152,7 @@ describe("Web file ports (no DOM)", () => {
     expect(f.port.renderHtml).toHaveBeenCalledWith("page", expect.any(Function));
     expect(f.port.print).toHaveBeenCalledWith("<article>sanitized</article>");
     expect(() => f.files.openExternal("javascript:alert(1)")).toThrow();
+    expect(() => f.files.openExternal("mailto:test@example.com")).toThrow();
     f.files.openExternal("https://example.com");
     expect(f.port.openExternal).toHaveBeenCalledWith("https://example.com");
   });

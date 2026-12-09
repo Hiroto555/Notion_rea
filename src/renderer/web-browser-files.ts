@@ -49,7 +49,7 @@ export async function renderWebHtml(content: string, resolve: Parameters<Browser
         if (isAttachmentReference(href)) {
           el.setAttribute("href", await dataUrl(href, false));
           el.setAttribute("download", "");
-        } else if (/^(https?:\/\/|mailto:)/i.test(href)) {
+        } else if (/^https?:\/\//i.test(href)) {
           el.setAttribute("href", href);
           el.setAttribute("rel", "noopener noreferrer");
         }

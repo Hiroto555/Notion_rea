@@ -2059,11 +2059,11 @@ export function App({
       const failedNames: string[] = [];
       for (const file of Array.from(files)) {
         try {
-          if (webFiles && (file.size > 30_000_000 || !/\.(md|markdown)$/i.test(file.name)))
-            throw new Error("対応形式は 30 MB 以下の Markdown です。");
-          const content = webFiles ? new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()) : await file.text();
-          const baseName = file.name.replace(/\.(md|markdown)$/i, "") || "無題";
-          const imported = importMarkdown(baseName, content);
+          const input = webFiles ? await webFiles.readMarkdownFile(file) : {
+            name: file.name.replace(/\.(md|markdown)$/i, "") || "無題",
+            content: await file.text(),
+          };
+          const imported = importMarkdown(input.name, input.content);
           assertSupportedRichMarkdown(imported.body);
           const parser = new CoreEditor({
             extensions: extensions(),

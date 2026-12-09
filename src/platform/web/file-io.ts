@@ -22,6 +22,18 @@ const webBackupName = "Folio.folio-web.json";
 const typeForFormat = { md: "text/markdown", html: "text/html", json: "application/json" };
 const markdownAssets = /(!?\[[^\]\n]*\]\(<?)(folio-asset:\/\/[^\s>)]+)(>?)(?=[ \t)])/g;
 
+async function readWebDocument(file: File, markdownOnly = false) {
+  const match = (markdownOnly ? /\.(md|markdown)$/i : /\.(md|markdown|html|htm)$/i).exec(file.name);
+  if (!match || file.size > FILE_MAX_BYTES) throw new Error("対応形式は 30 MB 以下の文書です。");
+  const format = match[0].toLowerCase();
+  const mimeTypes = [".md", ".markdown"].includes(format)
+    ? ["text/markdown", "text/x-markdown", "text/plain"] : ["text/html", "text/plain"];
+  if (file.type && file.type !== "application/octet-stream" && !mimeTypes.includes(file.type))
+    throw new Error("文書の拡張子と MIME が一致しません。");
+  const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  return { name: file.name.slice(0, -match[0].length).slice(0, 500) || "無題", format, content };
+}
+
 async function assetArchive() {
   const entries: Record<string, Uint8Array> = Object.create(null);
   const paths = new Map<string, string>();
@@ -78,17 +90,9 @@ export function createWebFiles(options: {
     },
     async importDocument() {
       const file = await port.pick(".md,.markdown,.html,.htm");
-      if (!file) return null;
-      const match = /\.(md|markdown|html|htm)$/i.exec(file.name);
-      if (!match || file.size > FILE_MAX_BYTES) throw new Error("対応形式は 30 MB 以下の Markdown・HTML です。");
-      const format = match[0].toLowerCase();
-      const mimeTypes = [".md", ".markdown"].includes(format)
-        ? ["text/markdown", "text/x-markdown", "text/plain"] : ["text/html", "text/plain"];
-      if (file.type && file.type !== "application/octet-stream" && !mimeTypes.includes(file.type))
-        throw new Error("文書の拡張子と MIME が一致しません。");
-      const content = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-      return { name: file.name.slice(0, -match[0].length).slice(0, 500) || "無題", format, content };
+      return file ? readWebDocument(file) : null;
     },
+    readMarkdownFile: (file: File) => readWebDocument(file, true),
     async exportDocument({ format, name, content }: WebDocumentInput) {
       if (!fileFits(content)) throw new Error("文書の書き出しは 30 MB までです。");
       const stem = safeDownloadName(name);
@@ -162,7 +166,7 @@ export function createWebFiles(options: {
     },
     activateRestored: options.activate,
     openExternal: (url: string) => {
-      if (!["https:", "http:", "mailto:"].includes(new URL(url).protocol))
+      if (!["https:", "http:"].includes(new URL(url).protocol))
         throw new Error("この種類のリンクは開けません。");
       port.openExternal(url);
     },
