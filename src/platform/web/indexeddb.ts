@@ -6,9 +6,12 @@ const stores = [...pageStores, "databases", "members", "structureArchives"] as c
 export type StoreName = (typeof stores)[number];
 export const memberOwnerIndex = "databasePageId";
 export const saveReceiptIndex = "savePageSession";
+export const databaseReceiptIndex = "databaseSnapshotReceipts";
 // Only full save ACKs have all three keys, so compacted and non-save
 // receipts don't accumulate in this index.
 const saveReceiptKeyPath = ["result.page.id", "result.pageId", "result.sessionId"];
+// Only a full database ACK has both a page and a database revision.
+const databaseReceiptKeyPath = ["result.page.updatedAt", "result.database.revision"];
 const format = { key: "format", value: "folio-web-workspace" };
 
 function validPageLayout(tx: IDBTransaction): boolean {
@@ -25,14 +28,15 @@ function validRecoveryLayout(tx: IDBTransaction): boolean {
     tx.objectStore("drafts").keyPath === "key";
 }
 
-function validReceiptIndex(index: IDBIndex): boolean {
-  return !index.unique && JSON.stringify(index.keyPath) === JSON.stringify(saveReceiptKeyPath);
+function validReceiptIndex(index: IDBIndex, keyPath = saveReceiptKeyPath): boolean {
+  return !index.unique && !index.multiEntry && JSON.stringify(index.keyPath) === JSON.stringify(keyPath);
 }
 
-function addDatabaseLayout(db: IDBDatabase): void {
+function addDatabaseLayout(db: IDBDatabase, tx: IDBTransaction): void {
   db.createObjectStore("databases", { keyPath: "pageId" });
   db.createObjectStore("members", { keyPath: "pageId" }).createIndex(memberOwnerIndex, "databasePageId");
   db.createObjectStore("structureArchives", { keyPath: "operationId" });
+  tx.objectStore("receipts").createIndex(databaseReceiptIndex, databaseReceiptKeyPath);
 }
 
 function validDatabaseLayout(tx: IDBTransaction): boolean {
@@ -119,7 +123,7 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
             else {
               if (!receipts.indexNames.contains(saveReceiptIndex))
                 receipts.createIndex(saveReceiptIndex, saveReceiptKeyPath);
-              addDatabaseLayout(db);
+              addDatabaseLayout(db, tx);
             }
           };
           return;
@@ -140,7 +144,7 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
         db.createObjectStore("meta", { keyPath: "key" }).add(format);
       }
       tx.objectStore("receipts").createIndex(saveReceiptIndex, saveReceiptKeyPath);
-      addDatabaseLayout(db);
+      addDatabaseLayout(db, tx);
       // The seed belongs to creation, never to opening or upgrading an
       // existing workspace (even if the user has removed every page).
       if (oldVersion === 0) {
@@ -167,6 +171,7 @@ export function verifyDatabase(db: IDBDatabase): Promise<void> {
     if (db.objectStoreNames.length !== stores.length ||
         !validPageLayout(tx) || !validRecoveryLayout(tx) || !validDatabaseLayout(tx) ||
         !validReceiptIndex(tx.objectStore("receipts").index(saveReceiptIndex)) ||
+        !validReceiptIndex(tx.objectStore("receipts").index(databaseReceiptIndex), databaseReceiptKeyPath) ||
         (await idbRequest(tx.objectStore("meta").get(format.key)))?.value !== format.value)
       throw new Error("ワークスペースの形式を確認できません。保存データは変更していません。");
   });

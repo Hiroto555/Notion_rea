@@ -7,7 +7,7 @@ import { buildChart } from "../src/database/chart-view";
 import { commitLegacyMigration, previewLegacyMigration } from "../src/persistence/legacy-migration-operation";
 import { commitPropertyOperation, previewPropertyOperation } from "../src/persistence/property-operations";
 import { Store } from "../src/persistence/store";
-import { idbRequest, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/indexeddb";
+import { databaseReceiptIndex, idbRequest, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/indexeddb";
 import { openWebPageWorkspace } from "../src/platform/web/page-workspace";
 import { prepareDatabaseCreation, type DatabaseOperation, type DatabaseOperationResult, type DatabaseReadSnapshot } from "../src/shared/database-operation";
 import { prepareLegacyMigration, type LegacyMigrationPreview, type LegacyMigrationResult } from "../src/shared/legacy-migration-operation";
@@ -106,6 +106,38 @@ it("matches database-operations-r5 owner/settings, typed values, fingerprints an
     return normalized(database);
   }
   expect(await exercise(f.web.request)).toEqual(await exercise(f.desktop));
+});
+
+it("bounds full DB receipts while retaining the identity of an evicted creation", async () => {
+  const f = await fixture();
+  const request = f.web.request;
+  const owner = await createOwner(request, "Receipt storage", r5Settings);
+  const first = operation({ kind: "createRecord", databasePageId: owner.id, revision: 0, title: "First", values: r5Values });
+  const applied = await commit(request, first);
+  expect(applied.status).toBe("applied");
+  const raw = await idbRequest(f.indexedDB.open(name, WORKSPACE_DB_VERSION));
+  onTestFinished(() => raw.close());
+  // Saturate the history without creating hundreds of unrelated pages.
+  await transact(raw, ["receipts"], "readwrite", async (tx) => {
+    const store = tx.objectStore("receipts");
+    for (let n = 0; n < 200; n++) {
+      await idbRequest(store.add({ lane: "operation", id: "newer-" + n, fingerprint: "other",
+        result: { ...applied, page: { ...applied.page!, updatedAt: applied.page!.updatedAt + n + 1 } } }));
+    }
+  });
+  const latest = { ...first, operationId: "latest", command: { ...first.command, kind: "createRecord", databasePageId: owner.id,
+    revision: 0, title: "Second", values: r5Values } } satisfies DatabaseOperation;
+  const latestAck = await commit(request, latest);
+  expect(latestAck.status).toBe("applied");
+  await f.web.close();
+  const { request: reopened } = await f.open();
+  expect(await reopened({ type: "database:resolve", operation: latest })).toEqual(latestAck);
+  expect(await reopened({ type: "database:resolve", operation: first })).toMatchObject({ status: "unknown" });
+  expect((await commit(reopened, first)).status).toBe("unknown");
+  expect((await commit(reopened, { ...latest, operationId: first.operationId })).status).toBe("rejected");
+  expect((await read(reopened, owner.id)).database.records).toHaveLength(2);
+  expect(await transact(raw, ["receipts"], "readonly", (tx) =>
+    idbRequest(tx.objectStore("receipts").index(databaseReceiptIndex).count()))).toBe(200);
 });
 
 it("matches database-chart and record-subitems across reopen, rejecting cross-owner, stale and cyclic changes", async () => {

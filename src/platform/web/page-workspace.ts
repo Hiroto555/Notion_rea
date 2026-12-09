@@ -13,7 +13,7 @@ import {
 } from "../../shared/types";
 import type { DatabaseOperation, DatabaseOperationResult } from "../../shared/database-operation";
 import { createWebRequestRouter, type WebDatabaseRequestHandlers, type WebPageRequestHandlers } from "../../shared/web-request-policy";
-import { idbRequest, openDatabase, saveReceiptIndex, transact, verifyDatabase, type StoreName } from "./indexeddb";
+import { databaseReceiptIndex, idbRequest, openDatabase, saveReceiptIndex, transact, verifyDatabase, type StoreName } from "./indexeddb";
 import { assertLive, assertPage, editedMetadata, editedPage, PageInputError } from "./ordinary-pages";
 import {
   databaseStores, databaseWriteStores, preservedValues, putPage, refuse, WebRecords, writeVersion, type WebVersion,
@@ -26,6 +26,7 @@ type Draft = { key: "current"; generation: number; snapshot: CrashRecoverySnapsh
 type Setting = { key: string; value: string };
 
 const draftKey = "current";
+const maxDatabaseReceiptSnapshots = 200;
 const readOnlyMessage = "書き込み権限を取得できません。別のタブを閉じるか、対応するブラウザで開いてください。";
 
 function guardUnregisteredSubtree(owners: Set<string>) {
@@ -168,9 +169,12 @@ export async function openWebPageWorkspace(options: {
     const fingerprint = await operationFingerprint(captured);
     return run(["receipts", ...names], apply ? "readwrite" : "readonly", async (tx) => {
       const store = tx.objectStore("receipts");
-      const prior: Receipt<T> | undefined = await idbRequest(store.get(["operation", captured.operationId]));
-      if (prior) return prior.fingerprint === fingerprint ? prior.result :
-        result(captured, fingerprint, "rejected", "同じ操作IDに異なる要求があります。入力を保持しています。");
+      const prior: Receipt<T | undefined> | undefined = await idbRequest(store.get(["operation", captured.operationId]));
+      if (prior) {
+        if (prior.fingerprint !== fingerprint)
+          return result(captured, fingerprint, "rejected", "同じ操作IDに異なる要求があります。入力を保持しています。");
+        return prior.result ?? result(captured, fingerprint, "unknown", "保存結果の保管期限を過ぎました。入力を保持しています。");
+      }
       if (!apply)
         return result(captured, fingerprint, "unknown", "操作結果を確認できません。入力を保持しています。");
       let outcome: T;
@@ -183,8 +187,21 @@ export async function openWebPageWorkspace(options: {
         outcome = result(captured, fingerprint, "rejected", error.message);
       }
       await idbRequest(store.add({ lane: "operation", id: captured.operationId, fingerprint, result: outcome }));
+      if (outcome && typeof outcome === "object" && "database" in outcome)
+        await compactDatabaseReceipts(store, captured.operationId);
       return outcome;
     });
+  }
+
+  async function compactDatabaseReceipts(store: IDBObjectStore, currentId: string) {
+    const keys = await idbRequest(store.index(databaseReceiptIndex).getAllKeys());
+    const excess = keys.length - maxDatabaseReceiptSnapshots;
+    if (excess <= 0) return;
+    for (const key of keys.filter((entry) => (entry as [string, string])[1] !== currentId).slice(0, excess)) {
+      const { lane, id, fingerprint } = await idbRequest<Receipt<unknown>>(store.get(key));
+      // Keep the operation identity even after its large response is evicted.
+      await idbRequest(store.put({ lane, id, fingerprint }));
+    }
   }
 
   const saveResult = (op: SaveOperation, fingerprint: string,
