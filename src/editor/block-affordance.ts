@@ -133,9 +133,8 @@ export function caretTargetAt(
  * eligible handle). A hit on an own grip always wins — including during HTML5
  * drag when no pointermove is sent — but only while its id is still live, so
  * a stale pre-commit grip can never keep an old id. Otherwise the innermost
- * indexed ancestor wins: adjacent atoms, custom NodeViews (e.g. the shared
- * image span) and excluded children resolve to their nearest real block
- * without any document positions, coordinate mapping or sibling guesses.
+ * indexed ancestor accepted by the caller wins, without any document
+ * positions, coordinate mapping or sibling guesses.
  * Chrome outside the root, foreign elements and empty space return null and
  * must clear the hover.
  */
@@ -144,8 +143,9 @@ export function resolveElementHit(input: {
   root: Element | null;
   index: ReadonlyMap<Element, string>;
   live: ReadonlySet<string>;
+  accepts?: (id: string) => boolean;
 }): string | null {
-  const { hit, root, index, live } = input;
+  const { hit, root, index, live, accepts } = input;
   if (!hit || !root || !root.contains(hit)) return null;
   const grip = hit.closest(".block-handle");
   if (grip && root.contains(grip)) {
@@ -154,7 +154,7 @@ export function resolveElementHit(input: {
   }
   for (let n: Element | null = hit; n && n !== root; n = n.parentElement) {
     const id = index.get(n);
-    if (id) return id;
+    if (id && (!accepts || accepts(id))) return id;
   }
   return null;
 }

@@ -27,7 +27,7 @@ import {
   useState,
   type ClipboardEvent as ReactClipboardEvent,
 } from "react";
-import { DOMSerializer, Fragment } from "@tiptap/pm/model";
+import { DOMSerializer, Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { validDocument } from "../shared/validation";
 import { fileFits } from "../shared/limits";
 import { copyText } from "./copy-text";
@@ -54,7 +54,6 @@ import { composing } from "../shared/keyboard";
 import { textOf, type Doc } from "../shared/types";
 import {
   editBlocks,
-  editNestedBlock,
   resolveTopSelection,
   nestedSiblingRange,
   editNestedSiblings,
@@ -71,6 +70,8 @@ import {
   nestedHandleEligible,
   resolveElementHit,
 } from "./block-affordance";
+import { blockDropSide } from "./block-drop";
+import { useBlockDrag, type ReadBlockDropHit } from "./use-block-drag";
 import { closeHistory } from "@tiptap/pm/history";
 import type { ChainedCommands } from "@tiptap/core";
 import { Selection, type Transaction } from "@tiptap/pm/state";
@@ -483,8 +484,7 @@ export function Editor({
     rehitRef = useRef<() => void>(() => {}),
     keyboardFocus = useRef(false),
     windowFocused = useRef(true),
-    drag = useRef<string[]>([]),
-    nestedDrag = useRef<string | null>(null),
+    readDropHit = useRef<ReadBlockDropHit | null>(null),
     selectionRef = useRef(selected),
     nearbyRef = useRef<string | null>(null),
     affordance = useRef<{
@@ -696,6 +696,17 @@ export function Editor({
     // geometry and keep lighting the block the pointer used to be over.
     rehitRef.current();
   }, [handles, nestedHandles]);
+  const blockDrag = useBlockDrag({
+    editor,
+    host,
+    readHit: readDropHit,
+    disabled: !editable || invalid.current,
+    documentId,
+    onMoved: () => {
+      setSelected([]);
+      setNestedSelected(null);
+    },
+  });
   useEffect(() => {
     if (!editor) return;
     const computeBar = (active: Element | null | undefined) => {
@@ -799,6 +810,67 @@ export function Editor({
     // id. Rebuilt per layout; no document positions or sibling guesses.
     const hitIndex = new Map<Element, string>();
     const liveIds = new Set<string>();
+    const dropBlocks = new Map<
+      string,
+      { element: HTMLElement; parent: PMNode }
+    >();
+    readDropHit.current = (hit, y, nested, ids) => {
+      const container = host.current;
+      if (!container?.contains(hit)) return null;
+      const base = container.getBoundingClientRect();
+      const lineAt = (el: Element, side: "before" | "after") => {
+        const rect = el.getBoundingClientRect();
+        return {
+          top: (side === "before" ? rect.top : rect.bottom) - base.top,
+          left: rect.left - base.left,
+          width: rect.width,
+        };
+      };
+      const end = hit.closest(".block-end-drop");
+      if (end && !nested)
+        return { target: { side: "end" }, line: lineAt(end, "before") };
+      const grip = hit.closest(".block-handle");
+      const sameLevel = (parent: PMNode) =>
+        (parent.type.name !== "doc") === nested;
+      if (grip) {
+        const id = grip.getAttribute("data-block-id");
+        const block = id ? dropBlocks.get(id) : null;
+        if (
+          !id ||
+          !block ||
+          !sameLevel(block.parent) ||
+          !container.contains(block.element)
+        )
+          return null;
+        return {
+          target: { id, side: "before" },
+          line: lineAt(block.element, "before"),
+        };
+      }
+      // A nested range can land only beside its own siblings. Descendants
+      // under the pointer must not hide an enclosing sibling.
+      const grouped = nested && ids.length > 1;
+      const sourceParent = grouped ? dropBlocks.get(ids[0])?.parent : null;
+      const id = resolveElementHit({
+        hit,
+        root: editor.view.dom,
+        index: hitIndex,
+        live: liveIds,
+        accepts: (candidate) => {
+          const block = dropBlocks.get(candidate);
+          return (
+            !!block &&
+            sameLevel(block.parent) &&
+            (!grouped || block.parent === sourceParent)
+          );
+        },
+      });
+      const el = id && dropBlocks.get(id)?.element;
+      if (!id || !el) return null;
+      const { top, bottom } = el.getBoundingClientRect();
+      const side = blockDropSide(y, top, bottom);
+      return { target: { id, side }, line: lineAt(el, side) };
+    };
     const resolveHit = (hit: EventTarget | null): string | null =>
       resolveElementHit({
         hit: asElement(hit),
@@ -843,6 +915,7 @@ export function Editor({
       // and custom NodeViews need no special case.
       hitIndex.clear();
       liveIds.clear();
+      dropBlocks.clear();
       const result: { top: number; index: number; pos: number; id: string }[] =
         [];
       editor.state.doc.forEach((node, pos, index) => {
@@ -850,6 +923,10 @@ export function Editor({
         if (el instanceof HTMLElement && typeof node.attrs.id === "string") {
           hitIndex.set(el, node.attrs.id);
           liveIds.add(node.attrs.id);
+          dropBlocks.set(node.attrs.id, {
+            element: el,
+            parent: editor.state.doc,
+          });
           result.push({
             id: node.attrs.id,
             top: el.getBoundingClientRect().top - base.top,
@@ -866,7 +943,7 @@ export function Editor({
         path: number[];
       }[] = [];
       editor.state.doc.descendants((node, pos, parent, index) => {
-        if (parent?.type.name === "doc" || !node.attrs.id) return;
+        if (!parent || parent.type.name === "doc" || !node.attrs.id) return;
         if (!nestedHandleEligible(node, parent, index)) return;
         const el = editor.view.nodeDOM(pos);
         if (!(el instanceof HTMLElement)) return;
@@ -874,6 +951,7 @@ export function Editor({
         if (!rect.width || !rect.height) return;
         hitIndex.set(el, node.attrs.id);
         liveIds.add(node.attrs.id);
+        dropBlocks.set(node.attrs.id, { element: el, parent });
         const $pos = editor.state.doc.resolve(pos);
         const path = Array.from({ length: $pos.depth + 1 }, (_, depth) =>
           $pos.index(depth),
@@ -1004,6 +1082,7 @@ export function Editor({
       syncBarRef.current = () => {};
       rehitRef.current = () => {};
       affordance.current = null;
+      readDropHit.current = null;
       editor.off("transaction", update);
       ro.disconnect();
       window.removeEventListener("resize", syncBar);
@@ -1063,10 +1142,8 @@ export function Editor({
     editor.commands.focus(undefined, { scrollIntoView: false });
   }
   function manipulateNested(
-    action: "duplicate" | "delete" | "up" | "down" | "before",
-    id: string,
-    beforeId?: string,
-    selectedIds: string[] = [id],
+    action: "duplicate" | "delete" | "up" | "down",
+    selectedIds: string[],
   ) {
     if (!editor) return;
     if (invalid.current || !editor.isEditable) {
@@ -1074,10 +1151,7 @@ export function Editor({
       return;
     }
     try {
-      const changed =
-        action === "before"
-          ? editNestedBlock(editor.getJSON() as Doc, id, action, beforeId)
-          : editNestedSiblings(editor.getJSON() as Doc, selectedIds, action);
+      const changed = editNestedSiblings(editor.getJSON() as Doc, selectedIds, action);
       if (!validDocument(changed)) throw new Error("この操作では表の形を保てません。内容を保持しています。");
       const next = editor.schema.nodeFromJSON(changed);
       next.check();
@@ -1478,53 +1552,25 @@ export function Editor({
           </span>
           <button
             aria-label="ネストブロックを上へ"
-            onClick={() =>
-              manipulateNested(
-                "up",
-                nestedSelected.id,
-                undefined,
-                nestedSelected.ids,
-              )
-            }
+            onClick={() => manipulateNested("up", nestedSelected.ids)}
           >
             <ArrowUp size={14} />
           </button>
           <button
             aria-label="ネストブロックを下へ"
-            onClick={() =>
-              manipulateNested(
-                "down",
-                nestedSelected.id,
-                undefined,
-                nestedSelected.ids,
-              )
-            }
+            onClick={() => manipulateNested("down", nestedSelected.ids)}
           >
             <ArrowDown size={14} />
           </button>
           <button
             aria-label="ネストブロックを複製"
-            onClick={() =>
-              manipulateNested(
-                "duplicate",
-                nestedSelected.id,
-                undefined,
-                nestedSelected.ids,
-              )
-            }
+            onClick={() => manipulateNested("duplicate", nestedSelected.ids)}
           >
             <Copy size={14} />
           </button>
           <button
             aria-label="ネストブロックを削除"
-            onClick={() =>
-              manipulateNested(
-                "delete",
-                nestedSelected.id,
-                undefined,
-                nestedSelected.ids,
-              )
-            }
+            onClick={() => manipulateNested("delete", nestedSelected.ids)}
           >
             <Trash2 size={14} />
           </button>
@@ -1541,6 +1587,7 @@ export function Editor({
           )
         }
         onPointerLeave={() => affordance.current?.leave()}
+        onDragOverCapture={blockDrag.over}
         onDragOver={(event) =>
           affordance.current?.resolve(
             event.target,
@@ -1552,6 +1599,7 @@ export function Editor({
         onCut={(event) => copySelected(event, "cut")}
         onPasteCapture={pasteBlocks}
         onDropCapture={(event) => {
+          if (blockDrag.drop(event)) return;
           const transfer = event.dataTransfer;
           if (onAttachFile && transfer.files.length && !transfer.types.some(type => type.startsWith("application/x-folio-"))) {
             event.preventDefault();
@@ -1590,12 +1638,7 @@ export function Editor({
             (event.key === "Backspace" || event.key === "Delete")
           ) {
             event.preventDefault();
-            manipulateNested(
-              "delete",
-              nestedSelected.id,
-              undefined,
-              nestedSelected.ids,
-            );
+            manipulateNested("delete", nestedSelected.ids);
             return;
           }
           if (
@@ -1672,44 +1715,11 @@ export function Editor({
               selected,
             })}
             style={{ top: h.top }}
-            draggable
-            onDragStart={(event) => {
-              drag.current = selected.includes(h.id) ? selected : [h.id];
-              event.dataTransfer.setData(
-                "application/x-folio-blocks",
-                JSON.stringify(drag.current),
-              );
-              event.dataTransfer.effectAllowed = "move";
-            }}
-            onDragEnd={() => {
-              drag.current = [];
-              affordance.current?.leave();
-            }}
-            onDragOver={(event) => {
-              if (
-                event.dataTransfer.types.includes("application/x-folio-blocks")
-              )
-                event.preventDefault();
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              if (
-                !drag.current.length ||
-                event.dataTransfer.getData("application/x-folio-blocks") !==
-                  JSON.stringify(drag.current)
-              )
-                return;
-              const content = (editor.getJSON().content as Doc[]) ?? [];
-              const target = content.findIndex(
-                (node) => node.attrs?.id === h.id,
-              );
-              if (target < 0) {
-                onError("移動先のブロックが変更されたため操作を中止しました。");
-                return;
-              }
-              selectionRef.current = drag.current;
-              manipulate("move", target);
-            }}
+            draggable={editable && editor.isEditable}
+            onDragStart={(event) =>
+              blockDrag.start(event, selected.includes(h.id) ? selected : [h.id], false)
+            }
+            onDragEnd={() => affordance.current?.leave()}
             onClick={(event) => {
               const nodes = (editor.getJSON().content as Doc[]) ?? [];
               const target = nodes.findIndex((n) => n.attrs?.id === h.id);
@@ -1732,7 +1742,7 @@ export function Editor({
             key={h.id}
             data-block-id={h.id}
             aria-label={`ネストブロック ${h.path.map((n) => n + 1).join(".")} を選択`}
-            title="ドラッグで対象の前へ移動"
+            title="ドラッグで移動・Shiftクリックで複数選択"
             className={blockHandleClass({
               id: h.id,
               nearby,
@@ -1740,51 +1750,15 @@ export function Editor({
               selected: nestedSelected?.ids ?? [],
             })}
             style={{ top: h.top, left: h.left, width: 18 }}
-            draggable
-            onDragStart={(event) => {
-              if (nestedSelected && nestedSelected.ids.length > 1) {
-                event.preventDefault();
-                nestedDrag.current = null;
-                onError(
-                  "複数のネストブロックのドラッグ移動はまだ対応していません。上下の移動ボタンを使用してください。",
-                );
-                return;
-              }
-              nestedDrag.current = h.id;
-              event.dataTransfer.setData(
-                "application/x-folio-nested-block",
-                h.id,
-              );
-              event.dataTransfer.effectAllowed = "move";
-            }}
-            onDragEnd={() => {
-              nestedDrag.current = null;
-              affordance.current?.leave();
-            }}
-            onDragOver={(event) => {
-              if (
-                event.dataTransfer.types.includes(
-                  "application/x-folio-nested-block",
-                )
+            draggable={editable && editor.isEditable}
+            onDragStart={(event) =>
+              blockDrag.start(
+                event,
+                nestedSelected?.ids.includes(h.id) ? nestedSelected.ids : [h.id],
+                true,
               )
-                event.preventDefault();
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              const id = event.dataTransfer.getData(
-                "application/x-folio-nested-block",
-              );
-              if (nestedSelected && nestedSelected.ids.length > 1) {
-                nestedDrag.current = null;
-                onError(
-                  "複数のネストブロックのドラッグ移動はまだ対応していません。上下の移動ボタンを使用してください。",
-                );
-                return;
-              }
-              if (id && id === nestedDrag.current)
-                manipulateNested("before", id, h.id);
-            }}
+            }
+            onDragEnd={() => affordance.current?.leave()}
             onClick={(event) => {
               event.stopPropagation();
               setSelected([]);
@@ -1806,24 +1780,10 @@ export function Editor({
             <GripVertical size={15} />
           </button>
         ))}
-        <div
-          className="block-end-drop"
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes("application/x-folio-blocks"))
-              e.preventDefault();
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (
-              !drag.current.length ||
-              e.dataTransfer.getData("application/x-folio-blocks") !==
-                JSON.stringify(drag.current)
-            )
-              return;
-            selectionRef.current = drag.current;
-            manipulate("move", editor.state.doc.childCount);
-          }}
-        />
+        <div className="block-end-drop" />
+        {blockDrag.line && (
+          <div className="block-drop-line" aria-hidden="true" style={blockDrag.line} />
+        )}
         {slash && (
           <div
             className="slash-menu"
