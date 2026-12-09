@@ -6,18 +6,15 @@ import { expect, it, vi } from "vitest";
 import { Store } from "../src/persistence/store";
 import { commitDatabaseOperation, resolveDatabaseOperation, readDatabaseSnapshot } from "../src/persistence/database-operations";
 import { prepareDatabaseCreation, type DatabaseOperation } from "../src/shared/database-operation";
-import { emptyDatabase, type DatabaseSettings } from "../src/shared/types";
 import { sendDatabaseOperation, resolveDatabaseOperation as resolveRemote } from "../src/renderer/reliable-database-operation";
 import { StorageFailureError, storageFailureMessageV1 } from "../src/renderer/private-request";
 import type { StorageFailureV1 } from "../src/shared/private-storage-failure";
+import { r5Settings, r5Values } from "./fixtures/database-parity";
 
 function fixture() {
   const root = mkdtempSync(resolve("output/r5-database-operations-"));
   const store = new Store(join(root, "workspace.sqlite"));
-  const {rows: _rows, ...defaults} = emptyDatabase();
-  const settings: DatabaseSettings = {...defaults, properties: [
-    {id: "note", name: "メモ", type: "text"}, {id: "estimate", name: "見積", type: "number"}, {id: "done", name: "完了", type: "checkbox"},
-  ]};
+  const settings = r5Settings;
   const create = () => commitDatabaseOperation(store, prepareDatabaseCreation("Tasks", null, settings));
   const operation = (command: DatabaseOperation["command"]): DatabaseOperation => ({operationId: randomUUID(), sessionId: randomUUID(), seq: 1, command});
   return {root, store, settings, create, operation, dispose() {store.close(); rmSync(root, {recursive: true, force: true});}};
@@ -90,7 +87,7 @@ it("creates a record with checked owner revision and property schema, without ch
   try {
     const created = f.create(), owner = created.page!;
     const operation = f.operation({kind: "createRecord", databasePageId: owner.id, revision: owner.revision,
-      title: "New row", values: {note: "hello", estimate: 3, done: false}});
+      title: "New row", values: r5Values});
     const result = commitDatabaseOperation(f.store, operation);
     expect(result).toMatchObject({status: "applied", page: {title: "New row", revision: 0}, record: {databasePageId: owner.id, revision: 0}, database: {revision: 0}});
     expect(commitDatabaseOperation(f.store, operation)).toEqual(result);

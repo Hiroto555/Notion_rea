@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { Store } from "../src/persistence/store";
 import { RecordRepository } from "../src/persistence/record-repository";
 import { convertLegacyRecordsInTransaction } from "../src/persistence/record-migration";
+import { migratedRows } from "./fixtures/database-parity";
 
 function fixture() {
   const root = mkdtempSync(resolve("output/record-migration-"));
@@ -14,10 +15,7 @@ function fixture() {
   const a = store.create(null, "database", "A");
   const initial: DatabaseData = {
     ...a.database!,
-    rows: [
-      { id: collision.id, title: "A row", values: { status: "a" } },
-      { id: "history-only", title: "old", values: {} },
-    ],
+    rows: migratedRows(collision.id),
   };
   const withRows = store.update(a.id, a.revision, { database: initial });
   store.update(a.id, withRows.revision, {

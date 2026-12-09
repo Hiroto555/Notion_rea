@@ -10,6 +10,7 @@ import { RecordRepository } from "../src/persistence/record-repository";
 import { commitDatabaseOperation } from "../src/persistence/database-operations";
 import { prepareDatabaseCreation } from "../src/shared/database-operation";
 import { buildWorkspaceCheckpoint } from "../src/sync/workspace-checkpoint";
+import { legacyVersionRow, subitemTitles } from "./fixtures/database-parity";
 
 it("keeps v3 readable, rejects an incomplete v4, and rolls back an unknown record marker", () => {
   const root = mkdtempSync(resolve("output/record-version-"));
@@ -78,7 +79,7 @@ it("the fetched old Store rejects a synthetic v4 sentinel and can open the pre-c
     store.update(db.id, 0, {
       database: {
         ...db.database!,
-        rows: [{ id: "legacy-row", title: "safe", values: {} }],
+        rows: [legacyVersionRow],
       },
     });
     store.db.prepare("VACUUM INTO ?").run(snapshot);
@@ -95,7 +96,7 @@ it("the fetched old Store rejects a synthetic v4 sentinel and can open the pre-c
       ["-e", script, oldBundle, snapshot, db.id],
       { encoding: "utf8" },
     );
-    expect(oldResult.trim()).toBe("safe");
+    expect(oldResult.trim()).toBe(legacyVersionRow.title);
     try {
       execFileSync(
         process.execPath,
@@ -142,10 +143,10 @@ it("the previous Store refuses upgraded workspaces and checkpoints without modif
     const store = new Store(path);
     let checkpoints: string;
     try {
-      const owner = commitDatabaseOperation(store, prepareDatabaseCreation("Projects")).page!;
+      const owner = commitDatabaseOperation(store, prepareDatabaseCreation(subitemTitles.owner)).page!;
       const records = new RecordRepository(store);
-      const parent = records.create(owner.id, "Parent", {});
-      const child = records.create(owner.id, "Child", {});
+      const parent = records.create(owner.id, subitemTitles.parent, {});
+      const child = records.create(owner.id, subitemTitles.child, {});
       const flat = buildWorkspaceCheckpoint(store.db);
       records.reparent(child.pageId, owner.id, child.revision, parent.pageId);
       checkpoints = JSON.stringify([flat, buildWorkspaceCheckpoint(store.db)]);

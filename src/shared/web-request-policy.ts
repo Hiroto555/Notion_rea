@@ -153,6 +153,9 @@ type WebRequestHandlers = {
 export type WebPageRequestHandlers = Required<Pick<WebRequestHandlers, {
   [K in WebRequestType]: (typeof webPrivateRequestPolicy)[K] extends "local-pages" ? K : never;
 }[WebRequestType]>>;
+export type WebDatabaseRequestHandlers = Required<Pick<WebRequestHandlers, {
+  [K in WebRequestType]: (typeof webPrivateRequestPolicy)[K] extends "local-databases" ? K : never;
+}[WebRequestType]>>;
 
 export class UnsupportedWebRequestError extends Error {
   readonly code = "UNSUPPORTED_WEB_REQUEST";
