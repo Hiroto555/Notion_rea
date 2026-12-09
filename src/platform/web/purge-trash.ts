@@ -41,7 +41,7 @@ export async function purgeWebTrash(tx: IDBTransaction, pages: Page[], id?: stri
     if (await repo.registration(target)) affectedOwners.add(target);
   }
   for (const owner of affectedOwners) {
-    const { registration, rows } = await repo.state(owner, false);
+    const { registration, rows, snapshot } = await repo.state(owner, false);
     if (targets.has(owner)) {
       if (registration.legacyIds?.length) refuse("旧 DB の ID 対応を保持するため完全削除できません。");
       await idbRequest(tx.objectStore("databases").delete(owner));
@@ -58,7 +58,7 @@ export async function purgeWebTrash(tx: IDBTransaction, pages: Page[], id?: stri
           revisions.set(page.id, page.revision);
           trashChanged = true;
         }
-        await Promise.all([putPage(tx, page), repo.putMember({ ...row.member, parentRecordId: null })]);
+        await Promise.all([putPage(tx, page), repo.putMember({ ...row.member, parentRecordId: null }, snapshot.database.settings)]);
       }
     }
     if (trashChanged && registration.trash)

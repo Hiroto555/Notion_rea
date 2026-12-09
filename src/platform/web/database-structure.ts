@@ -152,7 +152,7 @@ export function structuralHandlers(run: Run, withReceipt: WithReceipt) {
           for (const [index, row] of rows.entries()) {
             const old = source.rows[index];
             await writeVersion(tx, old.page, { member: old.member, force: true });
-            await Promise.all([putPage(tx, row.page), repository.putMember(row.member)]);
+            await Promise.all([putPage(tx, row.page), repository.putMember(row.member, settings)]);
           }
         }
         await writeVersion(tx, source.page, { force: true });
@@ -201,7 +201,7 @@ export function structuralHandlers(run: Run, withReceipt: WithReceipt) {
           idbRequest(versions.put({ ...version, legacy: true }))));
         await Promise.all([
           putPage(tx, page), repository.putRegistration({ pageId: page.id, legacyIds }, true),
-          ...entries.flatMap(({ page, member }) => [putPage(tx, page, true), repository.putMember(member, true)]),
+          ...entries.flatMap(({ page, member }) => [putPage(tx, page, true), repository.putMember(member, settings, true)]),
         ]);
         return { ...migrationResult(op, hash, "applied"), page, records: entries.length,
           database: { revision: page.revision, settings, records: entries.map(({ record }) => record) } };
@@ -253,7 +253,7 @@ export async function restoreDatabaseVersion(tx: IDBTransaction, id: string, ver
   await writeVersion(tx, page, { force: true });
   for (const entry of changed) {
     if (entry.old) await writeVersion(tx, entry.old.page, { member: entry.old.member, force: true });
-    await Promise.all([putPage(tx, entry.page, !entry.old), repository.putMember(entry.member, !entry.old)]);
+    await Promise.all([putPage(tx, entry.page, !entry.old), repository.putMember(entry.member, settings, !entry.old)]);
   }
   const next = { ...page, title: version.title, doc: version.doc, database: { ...settings, rows: [] },
     revision: nextRevision(page), updatedAt: now };

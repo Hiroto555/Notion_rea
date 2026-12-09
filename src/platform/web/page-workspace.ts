@@ -443,7 +443,7 @@ export async function openWebPageWorkspace(options: WebWorkspaceOptions) {
         const next = editedMetadata(page, revision, patch);
         const values = preservedValues(data, version.record.values);
         await writeVersion(tx, page, { member, force: true });
-        await Promise.all([putPage(tx, next), repo.putMember({ ...member, values })]);
+        await Promise.all([putPage(tx, next), repo.putMember({ ...member, values }, data)]);
         return next;
       }
       if (databasePageId !== undefined) refuse("レコードの所属が変わりました。");

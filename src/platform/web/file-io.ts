@@ -4,8 +4,8 @@ import { exportMarkdown } from "../../document-io/markdown";
 import { extensions } from "../../shared/editor-schema";
 import { FILE_MAX_BYTES, fileFits } from "../../shared/limits";
 import { isAttachmentReference, type AttachedFile } from "../../shared/assets";
-import type { Snapshot } from "../../shared/types";
-import { assetReferences, encodeBase64, safeDownloadName, type WebAsset } from "./attachments";
+import type { Doc, Snapshot } from "../../shared/types";
+import { assetReferences, encodeBase64, recordAttachmentUrls, safeDownloadName, type WebAsset } from "./attachments";
 import type { WebWorkspace } from "./page-workspace";
 import { encodeWebBackup, restoreWebBackup } from "./workspace-backup";
 
@@ -21,6 +21,23 @@ export type WebDocumentInput = { name: string; format: "md" | "html" | "json" | 
 const webBackupName = "Folio.folio-web.json";
 const typeForFormat = { md: "text/markdown", html: "text/html", json: "application/json" };
 const markdownAssets = /(!?\[(?:\\[^\n]|[^\]\\\n])*\]\(<?)(folio-asset:\/\/[^\s>)]+)(>?)(?=[ \t)])/g;
+
+function mapDocumentAssetUrls(doc: Doc, urls: Map<string, string>): Doc {
+  const mapAttrs = (attrs: Doc["attrs"]) => {
+    if (!attrs) return attrs;
+    const next = { ...attrs };
+    for (const key of ["src", "href"] as const) {
+      const value = attrs[key];
+      if (typeof value === "string" && urls.has(value)) next[key] = urls.get(value)!;
+    }
+    return next;
+  };
+  return {
+    ...doc, attrs: mapAttrs(doc.attrs),
+    marks: doc.marks?.map((mark) => ({ ...mark, attrs: mapAttrs(mark.attrs) })),
+    content: doc.content?.map((child) => mapDocumentAssetUrls(child, urls)),
+  };
+}
 
 async function readWebDocument(file: File, markdownOnly = false) {
   const match = (markdownOnly ? /\.(md|markdown)$/i : /\.(md|markdown|html|htm)$/i).exec(file.name);
@@ -130,22 +147,23 @@ export function createWebFiles(options: {
       const manager = new MarkdownManager({ extensions: extensions() });
       for (const page of pages) {
         if (page.documentError) throw new Error("本文を確認できないページがあるため書き出しを中止しました。");
-        const rows = byOwner.get(page.id) ?? page.database?.rows ?? [];
+        const data = page.database;
+        const { rows: legacyRows, ...settings } = data ?? {};
+        const rows = byOwner.get(page.id) ?? legacyRows ?? [];
         const relativeAssets = new Map<string, string>();
-        for (const { id } of assetReferences([page, rows])) {
+        const recordAssets = data ? rows.flatMap((row) => recordAttachmentUrls(data, row.values)) : [];
+        const attachmentColumns = new Set(data?.properties.filter((property) => property.type === "attachment").map((p) => p.id));
+        for (const { id } of assetReferences(page, recordAssets)) {
           const url = `folio-asset://${id}`;
           relativeAssets.set(url, "../" + await archive.addAsset(url, resolve));
         }
-        const remap = (value: string) => relativeAssets.get(value) ?? value;
-        const replaceReferences = (value: unknown): unknown => {
-          if (typeof value === "string") return remap(value);
-          if (Array.isArray(value)) return value.map(replaceReferences);
-          if (value && typeof value === "object")
-            return Object.fromEntries(Object.entries(value).map(([key, val]) => [key, replaceReferences(val)]));
-          return value;
-        };
-        const markdown = manager.serialize(replaceReferences(page.doc) as typeof page.doc);
-        const db = page.database ? "\n\n```json\n" + JSON.stringify(replaceReferences({ settings: page.database, rows }), null, 2) + "\n```" : "";
+        const markdown = manager.serialize(mapDocumentAssetUrls(page.doc, relativeAssets));
+        const db = data ? "\n\n```json\n" + JSON.stringify({
+          settings,
+          rows: rows.map((row) => ({ ...row, values: Object.fromEntries(Object.entries(row.values).map(([id, value]) =>
+            [id, typeof value === "string" && attachmentColumns.has(id)
+              ? relativeAssets.get(value) ?? value : value])) })),
+        }, null, 2) + "\n```" : "";
         const cover = relativeAssets.get(page.cover);
         archive.put(names.get(page.id)!, strToU8(exportMarkdown(page.title, (cover ? `![カバー](${cover})\n\n` : "") + markdown + db)));
       }

@@ -1,4 +1,5 @@
 import { ATTACHMENT_MAX_BYTES, isAttachmentReference, parseAssetURL } from "../../shared/assets";
+import type { DatabaseSettings } from "../../shared/types";
 import { idbRequest } from "./indexeddb";
 export class AssetInputError extends Error {}
 
@@ -76,9 +77,19 @@ function collect(value: unknown, to: Map<string, AssetReference>, image = false)
   }
 }
 
+export function recordAttachmentUrls(settings: DatabaseSettings, values: Record<string, unknown>) {
+  return settings.properties.flatMap((property) => {
+    if (property.type !== "attachment" || !Object.hasOwn(values, property.id) || values[property.id] == null) return [];
+    const url = values[property.id];
+    if (!isAttachmentReference(url)) throw new AssetInputError("添付参照の形式が不正です。");
+    return [url];
+  });
+}
+
 // Inspect structured fields, not prose: docs' text, titles and names can mention URLs.
-export function assetReferences(root: unknown) {
+export function assetReferences(root: unknown, attachments: Iterable<string> = []) {
   const refs = new Map<string, AssetReference>();
+  for (const url of attachments) collect(url, refs);
   const stack = [root];
   const visited = new WeakSet<object>();
   while (stack.length) {
@@ -89,21 +100,25 @@ export function assetReferences(root: unknown) {
       for (const child of node) stack.push(child);
       continue;
     }
-    const { attrs, cover, values } = node as Record<string, unknown>;
+    const { attrs, cover, properties, rows } = node as Record<string, unknown>;
     collect(cover, refs, true);
     if (attrs && typeof attrs === "object") {
       const a = attrs as Record<string, unknown>;
       collect(a.src, refs, (node as { type?: string }).type === "image");
       collect(a.href, refs);
     }
-    if (values && typeof values === "object") for (const value of Object.values(values)) collect(value, refs);
+    if (Array.isArray(properties) && Array.isArray(rows) && properties.every((property) => property && typeof property.id === "string")) {
+      for (const row of rows) if (row?.values && typeof row.values === "object") {
+        for (const url of recordAttachmentUrls({ properties } as DatabaseSettings, row.values)) collect(url, refs);
+      }
+    }
     for (const child of Object.values(node)) if (child && typeof child === "object") stack.push(child);
   }
   return refs.values();
 }
 
-export async function requireAssetReferences(tx: IDBTransaction, input: unknown) {
-  const refs = [...assetReferences(input)];
+export async function requireAssetReferences(tx: IDBTransaction, input: unknown, attachments?: Iterable<string>) {
+  const refs = [...assetReferences(input, attachments)];
   await Promise.all(refs.map(async ({ id, image }) => {
     const asset = await idbRequest<WebAsset>(tx.objectStore("assets").get(id));
     if (!validAssetMetadata(asset, id) || (image && !asset.mime.startsWith("image/")))

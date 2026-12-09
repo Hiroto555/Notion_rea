@@ -4,7 +4,7 @@ import { validateCrashRecoverySnapshot } from "../../shared/crash-recovery";
 import { assertRecordHierarchy } from "../../shared/record-hierarchy";
 import { isDocument, type Page } from "../../shared/types";
 import { isLosslessDatabaseData } from "../../database/strict-database";
-import { assetReferences, decodeBase64, encodeBase64, sha256, verifyAsset, type WebAsset } from "./attachments";
+import { assetReferences, decodeBase64, encodeBase64, recordAttachmentUrls, sha256, verifyAsset, type WebAsset } from "./attachments";
 import { idbRequest, openDatabase, transact, verifyDatabase, workspaceStores } from "./indexeddb";
 import { assertPage } from "./ordinary-pages";
 import { projection, preservedValues, WebRecords, type Member, type Registration } from "./record-store";
@@ -104,6 +104,7 @@ async function validateSnapshot({ rows, assets }: BackupSnapshot) {
     for (const step of path) verifiedParents.add(step);
   }
   const recordsByOwner = new Map<string, ReturnType<typeof projection>[]>();
+  const recordAssets = new Set<string>();
   for (const { pageId } of owners.values()) {
     const page = pages.get(pageId);
     requireBackup(page?.kind === "database" && !members.has(pageId) &&
@@ -114,6 +115,7 @@ async function validateSnapshot({ rows, assets }: BackupSnapshot) {
     const page = pages.get(row.pageId), owner = pages.get(row.databasePageId);
     requireBackup(page && owner?.database && owners.has(owner.id));
     preservedValues(owner.database, row.values);
+    for (const url of recordAttachmentUrls(owner.database, row.values)) recordAssets.add(url);
     recordsByOwner.get(owner.id)!.push(projection(page, row));
   }
   for (const records of recordsByOwner.values()) assertRecordHierarchy(records);
@@ -147,7 +149,7 @@ async function validateSnapshot({ rows, assets }: BackupSnapshot) {
   const byId = unique(assets, (asset) => asset.id);
   for (const asset of byId.values()) await verifyAsset(asset, asset.id);
   const ui = (rows.ui as { value: string }[]).map(({ value }) => JSON.parse(value));
-  for (const { id, image } of assetReferences([rows, ui])) {
+  for (const { id, image } of assetReferences([rows, ui], recordAssets)) {
     const asset = byId.get(id);
     requireBackup(asset && (!image || asset.mime.startsWith("image/")));
   }

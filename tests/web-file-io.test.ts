@@ -14,6 +14,7 @@ import { openWebPageWorkspace } from "../src/platform/web/page-workspace";
 import { decodeWebBackup, encodeWebBackup, restoreWebBackup } from "../src/platform/web/workspace-backup";
 import { createWebHost } from "../src/renderer/web-host";
 import { assertImportedImages } from "../src/document-io/rich-html-guard";
+import { preparePropertyOperation, type PropertyPreviewResult } from "../src/shared/property-operation";
 
 const name = "workspace-test";
 const held = new Set<string>();
@@ -124,16 +125,45 @@ describe("Web file ports (no DOM)", () => {
 
     const owner = await f.workspace.request<Page>({ type: "create", kind: "database", parentId: null });
     const attachment = { id: "asset", name: "添付", type: "attachment" } as const;
-    const preview = await f.workspace.request<import("../src/shared/property-operation").PropertyPreviewResult>({
+    const preview = await f.workspace.request<PropertyPreviewResult>({
       type: "property:preview", databasePageId: owner.id, revision: 0, change: { kind: "add", property: attachment },
     });
-    const { preparePropertyOperation } = await import("../src/shared/property-operation");
     await f.workspace.request({ type: "property:commit", operation: preparePropertyOperation(preview.command!) });
     const row = await f.workspace.request<RecordProjection>({ type: "record:create", databasePageId: owner.id, title: "1", values: { asset: url } });
     await expect(f.workspace.request({ type: "record:patch", databasePageId: owner.id, pageId: row.pageId,
       revision: row.revision, patch: { values: { asset: missing } } })).rejects.toThrow("登録済み");
     expect((await f.load()).records).toContainEqual(row);
     expect(await f.workspace.request({ type: "versions", id: row.pageId })).toEqual([]);
+  });
+
+  it("keeps asset-like text literal while verifying real record attachments", async () => {
+    const f = await fixture();
+    const owner = await f.workspace.request<Page>({ type: "create", kind: "database", parentId: null, title: "Database" });
+    for (const [revision, id, type] of [[0, "text", "text"], [1, "asset", "attachment"]] as const) {
+      const preview = await f.workspace.request<PropertyPreviewResult>({ type: "property:preview", databasePageId: owner.id, revision,
+        change: { kind: "add", property: { id, name: id, type } } });
+      await f.workspace.request({ type: "property:commit", operation: preparePropertyOperation(preview.command!) });
+    }
+    const { url } = await f.files.attachFile(new File(["attachment"], "actual.txt"));
+    const row = await f.workspace.request<RecordProjection>({ type: "record:create", databasePageId: owner.id, title: "1", values: { text: missing, asset: url } });
+    const operation = { operationId: "typed-cells", sessionId: "record", seq: 1, pageId: row.pageId,
+      databasePageId: owner.id, revision: row.revision, patch: {}, values: { text: "blob:literal" } };
+    await expect(f.workspace.request({ type: "save:commit", operation })).resolves.toMatchObject({
+      status: "applied", record: { values: { text: "blob:literal", asset: url } },
+    });
+    await expect(f.workspace.request({ type: "save:commit", operation: {
+      ...operation, operationId: "wrong-asset", revision: row.revision + 1, seq: 2, values: { asset: missing },
+    } })).resolves.toMatchObject({ status: "rejected" });
+    await f.files.exportWorkspaceMarkdown();
+    const entries = unzipSync(new Uint8Array(await f.port.download.mock.calls[0][1].arrayBuffer()));
+    const markdown = strFromU8(entries[Object.keys(entries).find((key) => key.endsWith("-Database.md"))!]);
+    expect(markdown).toContain('"text": "blob:literal"');
+    expect(markdown).toContain('"asset": "../assets/1.txt"');
+    await f.files.downloadBackup();
+    const restored = await f.open(await restoreWebBackup(f.indexedDB, f.port.download.mock.calls[1][1]));
+    await expect(restored.request({ type: "record:get", pageId: row.pageId })).resolves.toMatchObject({
+      values: { text: "blob:literal", asset: url },
+    });
   });
 
   it("exports a portable Markdown ZIP, sends Blob documents and delegates safe HTML/print", async () => {
