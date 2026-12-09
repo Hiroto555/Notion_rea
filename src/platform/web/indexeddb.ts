@@ -1,0 +1,114 @@
+import { newPage } from "./ordinary-pages";
+
+export const WORKSPACE_DB_VERSION = 2;
+const stores = ["pages", "settings", "versions", "receipts", "drafts", "meta"] as const;
+export type StoreName = (typeof stores)[number];
+const format = { key: "format", value: "folio-web-workspace" };
+
+function validPageLayout(tx: IDBTransaction): boolean {
+  const versions = tx.objectStore("versions");
+  return tx.objectStore("pages").keyPath === "id" &&
+    tx.objectStore("settings").keyPath === "key" &&
+    versions.keyPath === "id" && versions.autoIncrement &&
+    versions.index("pageId").keyPath === "pageId" && !versions.index("pageId").unique;
+}
+
+export function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export async function transact<T>(
+  db: IDBDatabase,
+  names: StoreName[],
+  mode: IDBTransactionMode,
+  run: (transaction: IDBTransaction) => Promise<T>,
+): Promise<T> {
+  const transaction = mode === "readwrite"
+    ? db.transaction(names, mode, { durability: "strict" })
+    : db.transaction(names, mode);
+  const finished = new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new DOMException("IndexedDB transaction aborted", "AbortError"));
+  });
+  // Only IndexedDB requests may be awaited while a transaction is active.
+  // Even the last request's success is not a write acknowledgement.
+  try {
+    const [value] = await Promise.all([run(transaction), finished]);
+    return value;
+  } catch (error) {
+    try { transaction.abort(); } catch { /* already finished */ }
+    await finished.catch(() => {});
+    throw error;
+  }
+}
+
+export function openDatabase(factory: IDBFactory, name: string, writable: boolean): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = factory.open(name, WORKSPACE_DB_VERSION);
+    let refusal: Error | undefined;
+    request.onblocked = () => {
+      refusal = new Error("別のタブがワークスペースを使用中です。閉じてから再試行してください。");
+      reject(refusal);
+    };
+    request.onupgradeneeded = ({ oldVersion }) => {
+      const db = request.result;
+      if (refusal || !writable) {
+        refusal ??= new Error("ワークスペースの初期化・更新には他のタブを閉じ、書き込み可能な環境で開く必要があります。");
+        request.transaction!.abort();
+        return;
+      }
+      const tx = request.transaction!;
+      if (oldVersion === 1) {
+        try {
+          if (db.objectStoreNames.length !== 3 || !validPageLayout(tx))
+            throw new Error("Invalid page store layout");
+        } catch {
+          refusal = new Error("旧版のワークスペースの形式を確認できません。保存データは変更していません。");
+          tx.abort();
+          return;
+        }
+      }
+      if (oldVersion === 0) {
+        db.createObjectStore("pages", { keyPath: "id" });
+        db.createObjectStore("settings", { keyPath: "key" });
+        db.createObjectStore("versions", { keyPath: "id", autoIncrement: true })
+          .createIndex("pageId", "pageId");
+      }
+      if (oldVersion < 2) {
+        db.createObjectStore("receipts", { keyPath: ["lane", "id"] });
+        db.createObjectStore("drafts", { keyPath: "key" });
+        db.createObjectStore("meta", { keyPath: "key" }).add(format);
+      }
+      // The seed belongs to creation, never to opening or upgrading an
+      // existing workspace (even if the user has removed every page).
+      if (oldVersion === 0) {
+        const title = "ようこそ、Folioへ";
+        const page = newPage(null, 1, title, {
+          type: "doc",
+          content: [{ type: "paragraph", content: [{ type: "text",
+            text: "ページはこのブラウザに保存されます。新しいページを作成して、書き始めましょう。" }] }],
+        });
+        tx.objectStore("pages").add({ ...page, favorite: true, icon: "✳️", cover: "sage" });
+        tx.objectStore("settings").add({ key: "activePage", value: page.id });
+      }
+    };
+    request.onerror = () => reject(refusal ?? request.error);
+    request.onsuccess = () => {
+      if (refusal) request.result.close();
+      else resolve(request.result);
+    };
+  });
+}
+
+export function verifyDatabase(db: IDBDatabase): Promise<void> {
+  return transact(db, [...stores], "readonly", async (tx) => {
+    if (!validPageLayout(tx) || tx.objectStore("meta").keyPath !== "key" ||
+        JSON.stringify(tx.objectStore("receipts").keyPath) !== '["lane","id"]' ||
+        tx.objectStore("drafts").keyPath !== "key" ||
+        (await idbRequest(tx.objectStore("meta").get(format.key)))?.value !== format.value)
+      throw new Error("ワークスペースの形式を確認できません。保存データは変更していません。");
+  });
+}
