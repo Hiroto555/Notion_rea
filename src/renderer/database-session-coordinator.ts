@@ -39,7 +39,7 @@ type Lane = {handle: EditSessionHandle; page: Page; projection: DatabaseProjecti
 export class DatabaseSessionCoordinator {
   private lanes = new Map<string, Lane>();
   private listeners = new Set<() => void>();
-  constructor(private readonly send: SaveTransport = (request) => window.folio.request(request),
+  constructor(private readonly send: SaveTransport,
     private readonly options: {timeoutMs?: number; uuid?: () => string; beforeSend?: () => Promise<void>} = {}) {}
   private uuid() {return this.options.uuid?.() ?? crypto.randomUUID();}
   subscribe(callback: () => void) {this.listeners.add(callback); return () => {this.listeners.delete(callback);};}

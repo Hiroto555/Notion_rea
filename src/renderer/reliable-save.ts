@@ -66,11 +66,11 @@ async function exchange(type: "save:commit" | "save:resolve", operation: SaveOpe
 }
 
 export function sendReliableSave(operation: SaveOperation,
-  send: SaveTransport = (request) => window.folio.request(request), timeoutMs = 15_000): Promise<DiagnosticSaveResult> {
+  send: SaveTransport, timeoutMs = 15_000): Promise<DiagnosticSaveResult> {
   return exchange("save:commit", operation, send, timeoutMs);
 }
 export function resolveReliableSave(operation: SaveOperation,
-  send: SaveTransport = (request) => window.folio.request(request), timeoutMs = 15_000): Promise<DiagnosticSaveResult> {
+  send: SaveTransport, timeoutMs = 15_000): Promise<DiagnosticSaveResult> {
   return exchange("save:resolve", operation, send, timeoutMs);
 }
 
@@ -78,6 +78,6 @@ export function resolveReliableSave(operation: SaveOperation,
  * it only resolves the exact retained operation. An unknown outcome is never
  * resent as a commit, including on the legacy/default transport. */
 export function retryReliableSave(operation: SaveOperation,
-  send: SaveTransport = (request) => window.folio.request(request), timeoutMs = 15_000): Promise<DiagnosticSaveResult> {
+  send: SaveTransport, timeoutMs = 15_000): Promise<DiagnosticSaveResult> {
   return resolveReliableSave(operation, send, timeoutMs);
 }

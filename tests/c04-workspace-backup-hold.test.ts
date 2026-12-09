@@ -6,6 +6,7 @@ import {
   StorageFailureError,
 } from "../src/renderer/private-request";
 import { RecoveryCheckpoint } from "../src/renderer/recovery-checkpoint";
+import type { BackupRequest } from "../src/renderer/host-bindings";
 import { emptyCrashRecoverySnapshot } from "../src/shared/crash-recovery";
 import type { StorageFailureV1 } from "../src/shared/private-storage-failure";
 import type { Request } from "../src/shared/types";
@@ -149,7 +150,7 @@ function harness(
 
 function runMutation(
   entry: ReturnType<typeof createBackupWriteEntry>,
-  request: Request,
+  request: BackupRequest,
 ): Promise<unknown> {
   return request.type === "workspaceBackup:create"
     ? entry.create(request)
@@ -545,9 +546,9 @@ describe("C04 backup write hold — actual App and dialog wiring", () => {
     expect(source).toContain('backupWriteEntry.write<BackupRestored | null>({type: "workspaceBackup:restore"');
     expect(source).toContain('backupWriteEntry.write({type: "workspaceBackup:open"');
     // The healthy-close release contract is retained, gated behind the hold.
-    expect(source).toContain('api({type: "workspaceBackup:release"})');
+    expect(source).toContain('fileRequest({type: "workspaceBackup:release"})');
     const closeIndex = source.indexOf("backupCloseReleaseAllowed(backupWriteHold)");
-    const releaseIndex = source.indexOf('api({type: "workspaceBackup:release"})');
+    const releaseIndex = source.indexOf('fileRequest({type: "workspaceBackup:release"})');
     expect(closeIndex).toBeGreaterThanOrEqual(0);
     expect(releaseIndex).toBeGreaterThan(closeIndex);
   });

@@ -69,7 +69,7 @@ export async function exchangePageOperation(
 
 export function sendPageOperation(
   operation: PageOperation,
-  send: SaveTransport = (request) => window.folio.request(request),
+  send: SaveTransport,
   timeoutMs = 15_000,
 ): Promise<PageOperationResult> {
   return exchangePageOperation("page:commit", operation, send, timeoutMs);
@@ -77,7 +77,7 @@ export function sendPageOperation(
 
 export function resolvePageOperation(
   operation: PageOperation,
-  send: SaveTransport = (request) => window.folio.request(request),
+  send: SaveTransport,
   timeoutMs = 15_000,
 ): Promise<PageOperationResult> {
   return exchangePageOperation("page:resolve", operation, send, timeoutMs);
@@ -90,7 +90,7 @@ export function resolvePageOperation(
  */
 export function retryPageOperation(
   operation: PageOperation,
-  send: SaveTransport = (request) => window.folio.request(request),
+  send: SaveTransport,
   timeoutMs = 15_000,
 ): Promise<PageOperationResult> {
   return exchangePageOperation("page:commit", operation, send, timeoutMs);

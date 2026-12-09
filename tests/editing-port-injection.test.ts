@@ -451,9 +451,9 @@ describe("EditingPort wiring invariants", () => {
     expect(bridge).not.toContain("window.folio");
   });
 
-  it("keeps the structural exchange backward compatible with a default window lane", () => {
+  it("requires an injected transport for structural exchange", () => {
     expect(structural).toContain("export type StructuralTransport");
-    expect(structural).toContain("window.folio.request(request)");
+    expect(structural).not.toContain("window.folio");
     expect(structural).toContain("send(request)");
     expect(structural).toContain("send: StructuralTransport");
   });

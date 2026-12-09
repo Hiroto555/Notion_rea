@@ -60,15 +60,16 @@ function extractBlock(text: string, signature: string): string {
 it("wires the observation option into the existing enableRecovery without changing its lifecycle", () => {
   const app = source("src/renderer/App.tsx");
   const enable = extractBlock(app, "function enableRecovery(generation: number)");
-  expect(enable).toContain("new RecoveryCheckpoint(api, generation, setRecoveryStatus");
+  expect(enable).toContain("new RecoveryCheckpoint(recovery.write, generation, setRecoveryStatus");
   expect(enable).toContain('diagnostics: "v1"');
-  expect(enable).toContain("beginCheckpointObservation(() => recoveryQueue.current)");
+  expect(enable).toContain("host.observeCheckpoint?.(() => recoveryQueue.current)");
   expect(enable).toContain("recoveryEnabled.current = true");
   expect(enable).toContain("setRecoveryStatus(recoveryQueue.current.getStatus())");
   const construction = enable.slice(enable.indexOf("new RecoveryCheckpoint"));
   expect(construction).not.toContain("flush(");
   expect(construction).not.toContain("retry(");
-  expect(app).toContain('from "./checkpoint-observation"');
+  expect(app).not.toContain('from "./checkpoint-observation"');
+  expect(source("src/renderer/main.tsx")).toContain("createDesktopRootBindings(window.folio, beginCheckpointObservation)");
 });
 
 it("exposes the observation config separately from the untouched folio bridge", () => {

@@ -99,6 +99,3 @@ export function createConflictRecoveryPort(
     },
   };
 }
-export const conflictRecoveryPort = createConflictRecoveryPort((value) =>
-  window.folio.request(value),
-);

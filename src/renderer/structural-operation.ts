@@ -10,12 +10,10 @@ export type StructuralTransport = (request: Request) => Promise<unknown>;
 
 /** The ACK only authorizes a fresh reload; never install its arbitrary contents.
  * resolve=true is lookup-only, including receipt absence and transport failure.
- * The caller must durably retain the exact operation before its first exchange.
- * The trailing transport is optional: the default keeps the existing window
- * lane for callers that have not migrated to a purpose injection. */
-export async function exchangeStructural(entry: StructuralOperation, resolve = false,
+ * The caller must durably retain the exact operation before its first exchange. */
+export async function exchangeStructural(entry: StructuralOperation, resolve: boolean,
   timeoutMs = 30_000,
-  send: StructuralTransport = (request) => window.folio.request(request)): Promise<StructuralResult> {
+  send: StructuralTransport): Promise<StructuralResult> {
   const op = entry.operation, fingerprint = await operationFingerprint(op);
   const owner = entry.family === "migration" ? entry.operation.databasePageId : entry.operation.command.databasePageId;
   const revision = entry.family === "migration" ? entry.operation.revision : entry.operation.command.revision;
