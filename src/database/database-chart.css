@@ -1,0 +1,80 @@
+.r3-chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.r3-chart-controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.r3-chart-controls select {
+  max-width: min(100%, 18rem);
+}
+.r3-chart,
+.r3-chart-message {
+  padding: 12px;
+}
+.r3-chart table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.r3-chart caption {
+  text-align: start;
+  color: var(--muted);
+}
+.r3-chart th,
+.r3-chart td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.r3-chart td {
+  font-variant-numeric: tabular-nums;
+}
+.r3-chart-pie {
+  width: min(14rem, 100%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  margin: 0 auto 12px;
+}
+.r3-chart-swatch {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  border-radius: 50%;
+  margin-inline-end: 6px;
+}
+.r3-chart-bar-cell {
+  width: 55%;
+}
+.r3-chart-track {
+  position: relative;
+  height: 12px;
+}
+.r3-chart-bar,
+.r3-chart-zero {
+  position: absolute;
+  height: 100%;
+}
+.r3-chart-bar {
+  border-radius: 2px;
+  background: var(--accent);
+}
+.r3-chart-zero {
+  border-inline-start: 1px solid var(--muted);
+}
+.r3-chart-pages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
