@@ -33,15 +33,21 @@ function fixture(pageDatabase: unknown, histories: unknown[]) {
   };
 }
 
-it.each(["database", "property", "row", "view", "lossy-view"])(
+it.each(["database", "property", "row", "view", "lossy-view", "chart"])(
   "protects unsupported %s data in a current page and all its history",
   (location) => {
-    const source: any = location === "view" ? emptyDatabase() : legacy();
+    const source: any = ["view", "chart"].includes(location) ? emptyDatabase() : legacy();
     if (location === "database") source.future = { raw: "keep" };
     if (location === "property") source.properties[0].future = "keep";
     if (location === "row") source.rows[0].future = "keep";
     if (location === "view") source.views[0].future = "keep";
     if (location === "lossy-view") source.view = "future-view";
+    if (location === "chart") {
+      source.view = source.views[0].type = "chart";
+      source.views[0].chart = {
+        type: "bar", categoryPropertyId: "status", aggregation: { kind: "count", future: true },
+      };
+    }
     const f = fixture(source, [legacy(), { ...legacy(), futureHistory: "keep" }]);
     try {
       expect(f.rawPage()).toBe(f.source);

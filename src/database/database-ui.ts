@@ -15,6 +15,7 @@ import {
   legacySortValue,
   moveView,
   newId,
+  observedViewField,
   propertyType,
   queryRows,
   setActiveView,
@@ -498,7 +499,7 @@ export function viewBaseForPatch(
 ): Partial<DatabaseView> {
   const base: Record<string, unknown> = {};
   for (const key of Object.keys(patch))
-    base[key] = (view as unknown as Record<string, unknown>)[key];
+    base[key] = observedViewField(view, key);
   return base as Partial<DatabaseView>;
 }
 

@@ -1,6 +1,7 @@
 import { ATTACHMENT_MAX_BASE64 } from "./assets";
 import { archiveTargetSchema, archiveCursorSchema } from "./conflict-recovery";
 import type { PageWidth } from "./page-layout";
+import type { DatabaseChartSettings } from "./database-chart";
 import { z } from "zod";
 import { syncConnectionInputSchema } from "./sync-management";
 import { crashRecoverySnapshotSchema } from "./crash-recovery";
@@ -136,7 +137,7 @@ export type RecordRequest =
 /** Document identity is page identity; a block reference is (pageId, blockId). */
 export type EditorDocumentId = Page["id"];
 export const DATABASE_SCHEMA_VERSION = 2;
-export type DatabaseViewType = "table" | "board" | "calendar" | "gallery";
+export type DatabaseViewType = "table" | "board" | "calendar" | "gallery" | "chart";
 export type FilterOperator =
   | "contains"
   | "not_contains"
@@ -189,6 +190,7 @@ export type DatabaseView = {
   filter: FilterGroup;
   sorts: SortRule[];
   groupBy: GroupRule | null;
+  chart?: DatabaseChartSettings | null;
 };
 export type DatabaseData = {
   schemaVersion: typeof DATABASE_SCHEMA_VERSION;
