@@ -1,4 +1,5 @@
-import type { Doc, Page, RecordProjection } from "../shared/types";
+import type { Page, RecordProjection } from "../shared/types";
+import { rewriteCopiedPageLinks } from "../shared/copied-page-links";
 import type { Store } from "./store";
 import { RecordRepository } from "./record-repository";
 
@@ -219,7 +220,7 @@ export class RecordLifecycle {
           ...source,
           id: copyId,
           title,
-          doc: rewriteDocument(source.doc, new Map([[id, copyId]])),
+          doc: rewriteCopiedPageLinks(source.doc, new Map([[id, copyId]])),
           parentId: null,
           position,
           revision: 0,
@@ -267,7 +268,7 @@ export class RecordLifecycle {
           ...source,
           id: copiedDatabaseId,
           title,
-          doc: rewriteDocument(source.doc, mapping),
+          doc: rewriteCopiedPageLinks(source.doc, mapping),
           database: structuredClone(source.database),
           position: this.store.nextSiblingPosition(source.parentId),
           revision: 0,
@@ -285,7 +286,7 @@ export class RecordLifecycle {
           {
             ...page,
             id: pageId,
-            doc: rewriteDocument(page.doc, mapping),
+            doc: rewriteCopiedPageLinks(page.doc, mapping),
             parentId: null,
             revision: 0,
             createdAt: now,
@@ -365,26 +366,4 @@ export class RecordLifecycle {
         "Lifecycle of pages with children is not supported; originals retained",
       );
   }
-}
-
-/** Blocks are scoped to a document. Only links targeting copied identities are
- * rewritten; links outside the copy remain unchanged. */
-function rewriteDocument(doc: Doc, ids: Map<string, string>): Doc {
-  const copy = structuredClone(doc),
-    stack = [copy];
-  while (stack.length) {
-    const node = stack.pop()!;
-    for (const mark of node.marks ?? []) {
-      const href =
-        mark.type === "link" && typeof mark.attrs?.href === "string"
-          ? mark.attrs.href
-          : null;
-      if (!href?.startsWith("folio-page://")) continue;
-      const mapped = ids.get(href.slice("folio-page://".length));
-      if (mapped)
-        mark.attrs = { ...mark.attrs, href: `folio-page://${mapped}` };
-    }
-    stack.push(...(node.content ?? []));
-  }
-  return copy;
 }

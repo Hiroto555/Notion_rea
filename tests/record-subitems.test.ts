@@ -18,6 +18,7 @@ import { Store } from "../src/persistence/store";
 import { prepareDatabaseCreation, type DatabaseOperation } from "../src/shared/database-operation";
 import { type RecordProjection } from "../src/shared/types";
 import { buildWorkspaceCheckpoint, validateWorkspaceCheckpoint } from "../src/sync/workspace-checkpoint";
+import { subitemTitles } from "./fixtures/database-parity";
 
 const dirs: string[] = [];
 const stores: Store[] = [];
@@ -34,10 +35,10 @@ function fixture() {
   const store = new Store(path);
   stores.push(store);
   const addDatabase = (title: string) => commitDatabaseOperation(store, prepareDatabaseCreation(title)).page!;
-  const owner = addDatabase("Projects");
+  const owner = addDatabase(subitemTitles.owner);
   const records = new RecordRepository(store);
-  const parent = records.create(owner.id, "Parent", {});
-  const child = records.create(owner.id, "Child", {});
+  const parent = records.create(owner.id, subitemTitles.parent, {});
+  const child = records.create(owner.id, subitemTitles.child, {});
   return { dir, path, store, owner, parent, child, records, addDatabase };
 }
 

@@ -4,13 +4,15 @@ import { join } from "node:path";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/persistence/store";
-import { idbRequest, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/indexeddb";
+import { idbRequest, saveReceiptIndex, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/indexeddb";
 import { openWebPageWorkspace } from "../src/platform/web/page-workspace";
 import { emptyCrashRecoverySnapshot, type CrashRecoveryRead } from "../src/shared/crash-recovery";
 import { preparePageCreation, preparePageDuplication, type PageOperationResult } from "../src/shared/page-operation";
 import { operationFingerprint, type SaveOperation, type SaveResult } from "../src/shared/save-contract";
+import { emptyDatabase } from "../src/shared/types";
 import type { Doc, Page, Request, Snapshot, Version } from "../src/shared/types";
 import type { SearchResultPage } from "../src/shared/search-snippet";
+import { legacyVersionRow } from "./fixtures/database-parity";
 
 const name = "test";
 const doc = (text: string): Doc => ({
@@ -63,6 +65,21 @@ function oldDatabase(factory: IDBFactory, page?: Page) {
   return idbRequest(req);
 }
 
+async function oldRecoveryLayout(factory: IDBFactory, version: number, priorResult?: SaveResult) {
+  const open = factory.open(name, version);
+  open.onupgradeneeded = () => {
+    const receipts = open.result.createObjectStore("receipts", { keyPath: ["lane", "id"] });
+    if (version === 3) receipts.createIndex(saveReceiptIndex, ["result.page.id", "result.pageId", "result.sessionId"]);
+    const drafts = open.result.createObjectStore("drafts", { keyPath: "key" });
+    if (priorResult) {
+      receipts.add({ lane: "operation", id: priorResult.operationId, fingerprint: priorResult.fingerprint, result: priorResult });
+      drafts.add({ key: "current", generation: 1, snapshot: emptyCrashRecoverySnapshot() });
+    }
+    open.result.createObjectStore("meta", { keyPath: "key" }).add({ key: "format", value: "folio-web-workspace" });
+  };
+  (await idbRequest(open)).close();
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("IndexedDB workspace lifecycle", () => {
@@ -85,7 +102,7 @@ describe("IndexedDB workspace lifecycle", () => {
     await empty.close();
   });
 
-  it.each([1, 2])("upgrades a v%s workspace without reseeding or losing data", async (oldVersion) => {
+  it.each([1, 2, 3])("upgrades a v%s workspace without reseeding or losing data", async (oldVersion) => {
     const f = fixture();
     const legacy: Page = {
       id: "legacy", doc: doc("body"), title: "title", kind: "page", database: null,
@@ -101,27 +118,17 @@ describe("IndexedDB workspace lifecycle", () => {
       seq: previousSave.seq, sessionId: previousSave.sessionId,
       fingerprint: await operationFingerprint(previousSave), page: legacy,
     };
-    if (oldVersion === 2) {
-      const open = f.indexedDB.open(name, 2);
-      open.onupgradeneeded = () => {
-        open.result.createObjectStore("receipts", { keyPath: ["lane", "id"] }).add({
-          lane: "operation", id: priorResult.operationId, fingerprint: priorResult.fingerprint, result: priorResult,
-        });
-        open.result.createObjectStore("drafts", { keyPath: "key" }).add({ key: "current", generation: 1, snapshot });
-        open.result.createObjectStore("meta", { keyPath: "key" }).add({ key: "format", value: "folio-web-workspace" });
-      };
-      (await idbRequest(open)).close();
-    }
+    if (oldVersion >= 2) await oldRecoveryLayout(f.indexedDB, oldVersion, priorResult);
     const upgraded = await f.open();
     expect(await load(upgraded.request)).toEqual({ pages: [legacy], settings: { activePage: legacy.id } });
     expect(await upgraded.request({ type: "versions", id: legacy.id })).toMatchObject([{ title: "old title", id: 1 }]);
-    expect(await upgraded.request({ type: "recovery:read" })).toEqual(oldVersion === 2 ?
+    expect(await upgraded.request({ type: "recovery:read" })).toEqual(oldVersion >= 2 ?
       { status: "ready", generation: 1, snapshot } : { status: "empty", generation: 0 });
-    if (oldVersion === 2)
+    if (oldVersion >= 2)
       expect(await upgraded.request({ type: "save:resolve", operation: previousSave })).toEqual(priorResult);
     await expect(upgraded.request({ type: "save:commit", operation: { ...operation, seq: 2 } }))
       .resolves.toMatchObject({ status: "applied" });
-    if (oldVersion === 2) {
+    if (oldVersion >= 2) {
       const { page: _page, ...compacted } = priorResult;
       expect(await upgraded.request({ type: "save:resolve", operation: previousSave })).toEqual(compacted);
     }
@@ -140,6 +147,28 @@ describe("IndexedDB workspace lifecycle", () => {
     (await idbRequest(request)).close();
     await expect(malformed.open()).rejects.toThrow("旧版");
     expect(await malformed.indexedDB.databases()).toEqual([{ name, version: 1 }]);
+  });
+
+  it("leaves the record-version fixture's inline rows unchanged across a v3 layout upgrade", async () => {
+    const f = fixture();
+    const legacy: Page = {
+      id: "legacy-db", title: "legacy", doc: doc("body"), kind: "database",
+      database: { ...emptyDatabase(), rows: [legacyVersionRow] }, position: 1, parentId: null,
+      revision: 2, deletedAt: null, favorite: false, cover: "", icon: "▦", createdAt: 1, updatedAt: 2,
+    };
+    (await oldDatabase(f.indexedDB, legacy)).close();
+    await oldRecoveryLayout(f.indexedDB, 3);
+    const upgraded = await f.open();
+    try {
+      expect(await load(upgraded.request)).toEqual({ pages: [legacy], settings: { activePage: legacy.id } });
+      await expect(upgraded.request({ type: "migration:preview", databasePageId: legacy.id }))
+        .resolves.toMatchObject({ canApply: true, currentRecords: 1 });
+      const copy = await upgraded.request<Page>({ type: "duplicate", id: legacy.id, revision: 2 });
+      expect(copy.database?.rows).toEqual([legacyVersionRow]);
+      await upgraded.request({ type: "trash", id: legacy.id, revision: 2 });
+      await upgraded.request({ type: "restore", id: legacy.id, revision: 3 });
+      expect((await load(upgraded.request)).pages[0]).toEqual({ ...legacy, revision: 4 });
+    } finally { await upgraded.close(); }
   });
 
   it("reports a blocked upgrade, cancels it when unblocked, and closes on versionchange", async () => {
@@ -297,8 +326,7 @@ describe("ordinary pages", () => {
   it("rejects unsupported capabilities, variants, and malformed requests instead of fabricating success", async () => {
     const web = await fixture().open();
     const [page] = (await load(web.request)).pages;
-    await expect(web.request({ type: "create", kind: "database", parentId: null })).rejects.toMatchObject({ code: "UNSUPPORTED_WEB_REQUEST" });
-    await expect(web.request({ type: "record:get", pageId: page.id })).rejects.toMatchObject({ code: "UNSUPPORTED_WEB_REQUEST" });
+    await expect(web.request({ type: "record:get", pageId: page.id })).rejects.toThrow("所属");
     await expect(web.request({ type: "attach" })).rejects.toMatchObject({ code: "UNSUPPORTED_WEB_REQUEST" });
     await expect(web.request({ type: "update", id: page.id, revision: 0, patch: { cover: "blob:temporary" } })).rejects.toThrow("添付");
     await expect(web.request({ type: "move" } as Request)).rejects.toThrow(TypeError);

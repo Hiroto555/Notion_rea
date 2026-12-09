@@ -27,7 +27,6 @@ import { RecordLifecycle } from "../src/persistence/record-lifecycle";
 import { RecordRepository } from "../src/persistence/record-repository";
 import { Store } from "../src/persistence/store";
 import { applySettingsIntent } from "../src/renderer/settings-intent";
-import type { DatabaseChartSettings } from "../src/shared/database-chart";
 import { prepareDatabaseCreation } from "../src/shared/database-operation";
 import {
   parsePendingJournal,
@@ -35,35 +34,11 @@ import {
 } from "../src/shared/pending-journal";
 import { preparePropertyOperation } from "../src/shared/property-operation";
 import {
-  emptyDatabase,
   type DatabaseCallbacks,
   type DatabaseProjection,
-  type DatabaseSettings,
   type RecordRow,
 } from "../src/shared/types";
-
-const { rows: _rows, ...defaults } = emptyDatabase();
-const settings: DatabaseSettings = {
-  ...defaults,
-  properties: [
-    { id: "tag", name: "分類", type: "select", options: ["keep", "skip"] },
-    { id: "amount", name: "金額", type: "number" },
-    { id: "flag", name: "完了", type: "checkbox" },
-  ],
-};
-const pie: DatabaseChartSettings = {
-  type: "pie",
-  categoryPropertyId: "tag",
-  aggregation: { kind: "sum", propertyId: "amount" },
-};
-
-function chartSettings(base: DatabaseSettings, chart = pie) {
-  const added = applySettingsIntent(base, createViewIntent(base, "chart"));
-  return applySettingsIntent(
-    added,
-    viewPatchIntent(added.views.at(-1)!, { chart }),
-  );
-}
+import { chartSettings, chartSettingsFixture as settings, pie } from "./fixtures/database-parity";
 
 it("counts unset categories separately from unchecked and sums only numeric values", () => {
   const rows: Pick<RecordRow, "values">[] = [

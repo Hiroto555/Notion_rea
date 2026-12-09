@@ -1,8 +1,10 @@
 import { newPage } from "./ordinary-pages";
 
-export const WORKSPACE_DB_VERSION = 3;
-const stores = ["pages", "settings", "versions", "receipts", "drafts", "meta"] as const;
+export const WORKSPACE_DB_VERSION = 4;
+const pageStores = ["pages", "settings", "versions", "receipts", "drafts", "meta"] as const;
+const stores = [...pageStores, "databases", "members", "structureArchives"] as const;
 export type StoreName = (typeof stores)[number];
+export const memberOwnerIndex = "databasePageId";
 export const saveReceiptIndex = "savePageSession";
 // Only full save ACKs have all three keys, so compacted and non-save
 // receipts don't accumulate in this index.
@@ -25,6 +27,20 @@ function validRecoveryLayout(tx: IDBTransaction): boolean {
 
 function validReceiptIndex(index: IDBIndex): boolean {
   return !index.unique && JSON.stringify(index.keyPath) === JSON.stringify(saveReceiptKeyPath);
+}
+
+function addDatabaseLayout(db: IDBDatabase): void {
+  db.createObjectStore("databases", { keyPath: "pageId" });
+  db.createObjectStore("members", { keyPath: "pageId" }).createIndex(memberOwnerIndex, "databasePageId");
+  db.createObjectStore("structureArchives", { keyPath: "operationId" });
+}
+
+function validDatabaseLayout(tx: IDBTransaction): boolean {
+  const members = tx.objectStore("members");
+  const index = members.index(memberOwnerIndex);
+  return tx.objectStore("databases").keyPath === "pageId" && members.keyPath === "pageId" &&
+    index.keyPath === "databasePageId" && !index.unique && !index.multiEntry &&
+    tx.objectStore("structureArchives").keyPath === "operationId";
 }
 
 export function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
@@ -88,10 +104,11 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
           return;
         }
       }
-      if (oldVersion === 2) {
+      if (oldVersion >= 2) {
         try {
           const receipts = tx.objectStore("receipts");
-          if (db.objectStoreNames.length !== stores.length || !validPageLayout(tx) || !validRecoveryLayout(tx) ||
+          if (db.objectStoreNames.length !== pageStores.length || !validPageLayout(tx) || !validRecoveryLayout(tx) ||
+              (oldVersion >= 3 && !receipts.indexNames.contains(saveReceiptIndex)) ||
               (receipts.indexNames.contains(saveReceiptIndex) && !validReceiptIndex(receipts.index(saveReceiptIndex)))) {
             refuseOldLayout();
             return;
@@ -99,8 +116,11 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
           const marker = tx.objectStore("meta").get(format.key);
           marker.onsuccess = () => {
             if (marker.result?.value !== format.value) refuseOldLayout();
-            else if (!receipts.indexNames.contains(saveReceiptIndex))
-              receipts.createIndex(saveReceiptIndex, saveReceiptKeyPath);
+            else {
+              if (!receipts.indexNames.contains(saveReceiptIndex))
+                receipts.createIndex(saveReceiptIndex, saveReceiptKeyPath);
+              addDatabaseLayout(db);
+            }
           };
           return;
         } catch {
@@ -120,6 +140,7 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
         db.createObjectStore("meta", { keyPath: "key" }).add(format);
       }
       tx.objectStore("receipts").createIndex(saveReceiptIndex, saveReceiptKeyPath);
+      addDatabaseLayout(db);
       // The seed belongs to creation, never to opening or upgrading an
       // existing workspace (even if the user has removed every page).
       if (oldVersion === 0) {
@@ -143,7 +164,8 @@ export function openDatabase(factory: IDBFactory, name: string, writable: boolea
 
 export function verifyDatabase(db: IDBDatabase): Promise<void> {
   return transact(db, [...stores], "readonly", async (tx) => {
-    if (!validPageLayout(tx) || !validRecoveryLayout(tx) ||
+    if (db.objectStoreNames.length !== stores.length ||
+        !validPageLayout(tx) || !validRecoveryLayout(tx) || !validDatabaseLayout(tx) ||
         !validReceiptIndex(tx.objectStore("receipts").index(saveReceiptIndex)) ||
         (await idbRequest(tx.objectStore("meta").get(format.key)))?.value !== format.value)
       throw new Error("ワークスペースの形式を確認できません。保存データは変更していません。");

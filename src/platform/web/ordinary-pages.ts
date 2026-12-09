@@ -3,8 +3,14 @@ import { blankDoc, isDocument, type Doc, type Page, type PagePatch } from "../..
 export class PageInputError extends Error {}
 
 export function assertOrdinary(page: Page | undefined): asserts page is Page {
+  assertPage(page);
+  if (page.kind !== "page" || page.database !== null)
+    throw new PageInputError("通常ページではありません。原本を保持しています。");
+}
+
+export function assertPage(page: Page | undefined): asserts page is Page {
   if (!page) throw new PageInputError("ページが見つかりません。");
-  if (page.kind !== "page" || page.database !== null || page.documentError ||
+  if (page.documentError ||
       (page.schemaVersion !== undefined && page.schemaVersion !== 1) ||
       !Number.isSafeInteger(page.revision) || page.revision < 0 ||
       !Number.isFinite(page.position) || !isDocument(page.doc))
@@ -66,8 +72,12 @@ export function assertNoLocalAssets(doc?: Doc, cover?: string): void {
 
 export function editedPage(page: Page | undefined, revision: number, patch: PagePatch): Page {
   assertLive(page);
+  return editedMetadata(page, revision, patch);
+}
+
+export function editedMetadata(page: Page, revision: number, patch: PagePatch): Page {
   assertRevision(page, revision);
-  if (patch.database !== undefined) throw new PageInputError("Web のデータベースは未対応です。");
+  if (patch.database !== undefined) throw new PageInputError("DB の列・設定は専用の保存経路から変更してください。");
   const defined = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
   assertNoLocalAssets(patch.doc, patch.cover);
   return { ...page, ...defined, revision: nextRevision(page), updatedAt: Date.now() };
@@ -96,12 +106,12 @@ export class PageTree {
     return siblings;
   }
 
-  private subtree(root: Page): Page[] {
+  private subtree(root: Page, validate: (page: Page) => void): Page[] {
     const visited = new Set<string>();
     const pending = [root], pages: Page[] = [];
     while (pending.length) {
       const page = pending.pop()!;
-      assertOrdinary(page);
+      validate(page);
       if (visited.has(page.id)) throw new PageInputError("ページの親子関係に循環があります。");
       visited.add(page.id);
       pages.push(page);
@@ -117,11 +127,13 @@ export class PageTree {
     return newPage(parentId, siblingPosition(Math.max(0, siblings.at(-1)?.position ?? 0)), title, doc);
   }
 
-  move(id: string, parentId: string | null, beforeId: string | null, revision?: number): Page {
+  move(id: string, parentId: string | null, beforeId: string | null, revision?: number,
+      validate: (page: Page) => void = assertPage): Page {
     const page = this.byId.get(id);
-    assertLive(page);
+    assertPage(page);
+    if (page.deletedAt !== null) throw new PageInputError("削除済みのページです。");
     assertRevision(page, revision);
-    const subtree = this.subtree(page);
+    const subtree = this.subtree(page, validate);
     if (parentId !== null) {
       assertLive(this.byId.get(parentId));
       if (subtree.some((child) => child.id === parentId))
@@ -139,15 +151,16 @@ export class PageTree {
     return { ...page, position, parentId, revision: nextRevision(page), updatedAt: Date.now() };
   }
 
-  duplicate(id: string, revision?: number): Page[] {
+  duplicate(id: string, revision?: number, validate: (page: Page) => void = assertOrdinary): Page[] {
     const root = this.byId.get(id);
-    assertLive(root);
+    assertPage(root);
+    if (root.deletedAt !== null) throw new PageInputError("削除済みのページです。");
+    const originals = this.subtree(root, validate);
     assertRevision(root, revision);
     if (root.parentId !== null) assertLive(this.byId.get(root.parentId));
     const siblings = this.siblings(root.parentId);
     const index = siblings.indexOf(root);
     const position = siblingPosition(root.position, siblings[index + 1]?.position);
-    const originals = this.subtree(root);
     const mapping = new Map(originals.map((page) => [page.id, crypto.randomUUID()]));
     const suffix = " のコピー";
     const title = root.title.slice(0, 500 - suffix.length).replace(/[\uD800-\uDBFF]$/, "") + suffix;
@@ -161,26 +174,29 @@ export class PageTree {
     }));
   }
 
-  trash(id: string, revision?: number): Page[] {
+  trash(id: string, revision?: number, validate: (page: Page) => void = assertOrdinary): Page[] {
     const root = this.byId.get(id);
-    assertOrdinary(root);
+    assertPage(root);
     assertRevision(root, revision);
     if (root.deletedAt !== null) return [];
     // A child already in the trash must not join its parent's batch, even
     // when two deletes occur in the same millisecond.
     const deletedAt = this.pages.reduce((stamp, page) => Math.max(stamp, (page.deletedAt ?? 0) + 1), Date.now());
-    return this.subtree(root).filter((page) => page.deletedAt === null)
+    return this.subtree(root, validate).filter((page) => page.deletedAt === null)
       .map((page) => ({ ...page, deletedAt, revision: nextRevision(page) }));
   }
 
-  restore(id: string, revision?: number): Page[] {
+  restore(id: string, revision?: number, validate: (page: Page) => void = assertOrdinary): Page[] {
     const root = this.byId.get(id);
-    assertOrdinary(root);
+    assertPage(root);
     assertRevision(root, revision);
     if (root.deletedAt === null) return [];
-    return this.subtree(root).filter((page) => page.deletedAt === root.deletedAt).map((page) => {
+    return this.subtree(root, validate).filter((page) => page.deletedAt === root.deletedAt).map((page) => {
       const parent = page.parentId === null ? undefined : this.byId.get(page.parentId);
-      if (page.parentId !== null) assertOrdinary(parent);
+      if (page.parentId !== null) {
+        assertPage(parent);
+        validate(parent);
+      }
       const detach = !!parent && parent.deletedAt !== null &&
         (page === root || parent.deletedAt !== root.deletedAt);
       const parentId = detach ? null : page.parentId;
@@ -191,25 +207,5 @@ export class PageTree {
       if (detach) this.children.set(null, [...siblings, { ...page, parentId, position }]);
       return { ...page, parentId, position, deletedAt: null, revision: nextRevision(page) };
     });
-  }
-
-  purge(id?: string, expected?: { id: string; revision: number }[]): string[] {
-    const trash = this.pages.filter((page) => page.deletedAt !== null);
-    if (expected) {
-      const revisions = new Map(expected.map((item) => [item.id, item.revision]));
-      if (expected.length !== revisions.size || revisions.size !== trash.length ||
-          trash.some((page) => revisions.get(page.id) !== page.revision))
-        throw new PageInputError("確認後にゴミ箱の内容が変わりました。もう一度確認してください。");
-    }
-    const targets = new Set<string>();
-    for (const root of id === undefined ? trash : [this.byId.get(id)]) {
-      assertOrdinary(root);
-      if (targets.has(root.id)) continue;
-      for (const page of this.subtree(root)) {
-        if (page.deletedAt === null) throw new PageInputError("使用中のページは完全削除できません。");
-        targets.add(page.id);
-      }
-    }
-    return [...targets];
   }
 }
