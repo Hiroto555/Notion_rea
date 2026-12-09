@@ -1,4 +1,5 @@
 import type { Doc } from "../shared/types";
+import { isAttachmentReference } from "../shared/assets";
 import { MarkdownManager } from "@tiptap/markdown";
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "../shared/rich-document";
 /** Check HTML before ProseMirror can fit or repair an unsupported table. */
@@ -77,7 +78,11 @@ export function assertImageSource(src: unknown) {
     throw new Error("埋め込み画像は画像ファイルとして貼り付けるか、添付してください。");
 }
 
-export function assertImportedImages(doc: Doc): void {
-  if (doc.type === "image") assertImageSource(doc.attrs?.src);
-  for (const child of doc.content ?? []) assertImportedImages(child);
+export function assertImportedImages(doc: Doc, localAttachmentsOnly = false): void {
+  if (doc.type === "image") {
+    assertImageSource(doc.attrs?.src);
+    if (localAttachmentsOnly && !isAttachmentReference(doc.attrs?.src))
+      throw new Error("Web 版では外部画像を取り込めません。画像をファイルとして添付してください。");
+  }
+  for (const child of doc.content ?? []) assertImportedImages(child, localAttachmentsOnly);
 }

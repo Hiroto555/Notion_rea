@@ -13,6 +13,7 @@ import { idbRequest, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/
 import { openWebPageWorkspace } from "../src/platform/web/page-workspace";
 import { decodeWebBackup, encodeWebBackup, restoreWebBackup } from "../src/platform/web/workspace-backup";
 import { createWebHost } from "../src/renderer/web-host";
+import { assertImportedImages } from "../src/document-io/rich-html-guard";
 
 const name = "workspace-test";
 const held = new Set<string>();
@@ -60,6 +61,13 @@ async function fixture() {
 }
 
 describe("Web file ports (no DOM)", () => {
+  it("refuses an import that would render a broken remote image under the Web CSP", () => {
+    const remote = imageDoc("https://example.com/image.png");
+    expect(() => assertImportedImages(remote, true)).toThrow("外部画像");
+    expect(() => assertImportedImages(remote)).not.toThrow();
+    expect(() => assertImportedImages(imageDoc(missing), true)).not.toThrow();
+  });
+
   it("cancels picks without writing and checks File size, encoding and MIME", async () => {
     const f = await fixture();
     await expect(f.files.pickAttachment()).resolves.toBeNull();

@@ -2048,7 +2048,7 @@ export function App({
       const importedContent = freshPastedSlice(new Slice(parser.state.doc.content, 0, 0)).content;
       const doc = versionDocument(parser.state.doc.copy(importedContent).toJSON() as Doc);
       parser.destroy();
-      assertImportedImages(doc);
+      assertImportedImages(doc, !!webFiles);
       if (!validDocument(doc)) throw new Error("未対応の本文・表を含むため取り込みを停止しました。元のファイルを保持しています。");
       await create(null, "page", imported.title, doc);
     });
@@ -2077,7 +2077,7 @@ export function App({
             parser.state.doc.copy(importedContent).toJSON() as Doc,
           );
           parser.destroy();
-          assertImportedImages(doc);
+          assertImportedImages(doc, !!webFiles);
           if (!validDocument(doc)) {
             failedNames.push(file.name);
             continue;
