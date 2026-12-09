@@ -13,6 +13,7 @@ import type {
   SortDirection,
   SortRule,
 } from "../shared/types";
+import { databaseChartSchema } from "../shared/database-chart";
 
 // Kept in sync with DATABASE_SCHEMA_VERSION in shared/types.ts. It is repeated
 // here so this pure module does not import a runtime value from the module that
@@ -24,12 +25,14 @@ export const VIEW_TYPES: readonly DatabaseViewType[] = [
   "board",
   "calendar",
   "gallery",
+  "chart",
 ];
 export const VIEW_TYPE_LABELS: Record<DatabaseViewType, string> = {
   table: "テーブル",
   board: "ボード",
   calendar: "カレンダー",
   gallery: "ギャラリー",
+  chart: "チャート",
 };
 const PROPERTY_TYPES: readonly Property["type"][] = [
   "text",
@@ -87,6 +90,7 @@ const MAX_FILTER_DEPTH = 8;
 const MAX_SORTS = 50;
 const MAX_TEXT = 10_000;
 const TITLE_PROPERTY = "title";
+const optionalChart = databaseChartSchema.nullable().optional();
 
 export type NormalizeResult =
   | { ok: true; data: DatabaseData; migrated: boolean }
@@ -253,6 +257,8 @@ function readView(raw: unknown): DatabaseView | string {
   if (typeof sorts === "string") return sorts;
   const groupBy = readGroupBy(raw.groupBy);
   if (typeof groupBy === "string") return groupBy;
+  const chart = optionalChart.safeParse(raw.chart);
+  if (!chart.success) return "未対応のチャート設定です。原本を保全しています。";
   return {
     id: raw.id,
     name: raw.name,
@@ -261,6 +267,7 @@ function readView(raw: unknown): DatabaseView | string {
     filter,
     sorts,
     groupBy,
+    ...(chart.data === undefined ? {} : { chart: chart.data }),
   };
 }
 
@@ -344,6 +351,8 @@ export function normalizeDatabaseData(input: unknown): NormalizeResult {
 
   const legacyShape = !Array.isArray(input.views);
   if (legacyShape) {
+    if (input.view === "chart" || Object.hasOwn(input, "chart"))
+      return { ok: false, error: "チャートには複数ビュー形式が必要です。" };
     const type = VIEW_TYPES.includes(input.view as DatabaseViewType)
       ? (input.view as DatabaseViewType)
       : "table";
@@ -798,6 +807,11 @@ export function updateView(
   return withActiveProjection({ ...data, views }, active);
 }
 
+export function observedViewField(view: DatabaseView, key: string): unknown {
+  // A missing optional setting needs a JSON-safe value in patch bases.
+  return key === "chart" ? view.chart ?? null : view[key as keyof DatabaseView];
+}
+
 function uniqueViewName(data: DatabaseData, base: string): string {
   const names = new Set(data.views.map((view) => view.name));
   if (!names.has(base)) return base;
@@ -826,6 +840,7 @@ function cloneView(view: DatabaseView, name: string): DatabaseView {
     filter: cloneFilter(view.filter) as FilterGroup,
     sorts: view.sorts.map((sort) => ({ ...sort, id: newId() })),
     groupBy: view.groupBy ? { ...view.groupBy } : null,
+    ...(view.chart ? { chart: structuredClone(view.chart) } : {}),
   };
 }
 

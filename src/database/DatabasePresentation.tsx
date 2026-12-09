@@ -1,4 +1,5 @@
-import type { RecordTableExtras } from "./ControlledRecordTable";
+import { RecordTreePrefix, type RecordTableExtras } from "./ControlledRecordTable";
+import { tableRecordTree, type RecordBranch } from "./record-tree";
 import {
   useCallback,
   useEffect,
@@ -13,6 +14,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CalendarDays,
+  ChartNoAxesColumn,
   Columns3,
   Copy,
   Download,
@@ -41,6 +43,7 @@ import type {
   RecordProjection,
 } from "../shared/types";
 import {
+  VIEW_TYPES,
   VIEW_TYPE_LABELS,
   addView,
   deleteView,
@@ -49,6 +52,7 @@ import {
   monthDays,
   moveView,
   newId,
+  observedViewField,
   setActiveView,
   updateView,
 } from "./model";
@@ -87,6 +91,7 @@ import {
 } from "./relation-rollup";
 import { buildTimelineModel } from "./timeline-view";
 import { FilterBuilder } from "./FilterBuilder";
+import { DatabaseChart, DatabaseChartControls } from "./DatabaseChart";
 import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
 import "./database.css";
@@ -97,13 +102,8 @@ const VIEW_ICONS = {
   board: Columns3,
   calendar: CalendarDays,
   gallery: LayoutGrid,
+  chart: ChartNoAxesColumn,
 } as const;
-const VIEW_TYPES: readonly DatabaseViewType[] = [
-  "table",
-  "board",
-  "calendar",
-  "gallery",
-];
 
 export type DatabasePresentationComponentProps = DatabasePresentationProps & {
   /**
@@ -201,7 +201,7 @@ function applySettingsIntent(
         );
       for (const key of Object.keys(intent.patch)) {
         const before = (intent.base as Record<string, unknown>)[key];
-        const now = (current as unknown as Record<string, unknown>)[key];
+        const now = observedViewField(current, key);
         if (!sameJson(before, now))
           throw new Error(
             "同じビュー設定が他の変更で更新されました。再読み込みしてから再試行してください。",
@@ -515,6 +515,7 @@ function ReadOnlyDatabasePresentation({
     : value.settings;
   const display = ui.displayOf(value, settings);
   const visible = ui.visibleRecords(display);
+  const collapsed = useRecordBranches();
   const ownerIsValid = typeof databasePageId === "string" && databasePageId.length > 0;
 
   // Display is allowed for a mismatched projection but navigation is not.
@@ -568,14 +569,19 @@ function ReadOnlyDatabasePresentation({
       </article>
     );
   };
-  const table = (rows: readonly RecordProjection[]) => (
+  const table = (rows: readonly RecordProjection[], branches?: ReadonlyMap<string, RecordBranch>,
+    toggle?: (id: string) => void) => (
     <div className="r3-table-wrap">
       <table className="r3-table">
         <thead><tr><th scope="col">Aa 名前</th>{display.settings.properties.map((property) =>
           <th key={property.id} scope="col">{property.name}</th>)}</tr></thead>
         <tbody>{rows.map((record) => (
           <tr key={record.pageId} data-record-id={record.pageId}>
-            <td className="r3-cell-title">{recordButton(record)}</td>
+            <td className="r3-cell-title"><div className="r3-record-tree-title">
+              <RecordTreePrefix record={record} branch={branches?.get(record.pageId)} toggle={toggle} />
+              {branches?.get(record.pageId)?.context && <span className="r3-record-context">祖先</span>}
+              {recordButton(record)}
+            </div></td>
             {display.settings.properties.map((property) => (
               <td key={property.id}>{ui.formatValue(property, ui.recordValue(record, property.id))}</td>
             ))}
@@ -585,16 +591,18 @@ function ReadOnlyDatabasePresentation({
       {!rows.length && <p className="r3-empty">条件に一致するアイテムがありません。</p>}
     </div>
   );
-  const grouped = ui.groupedRecords(display);
-  const tableView = display.view.groupBy ? (
-    <div className="r3-groups">{grouped.map((group) => (
+  const filtered = hasTableFilter(display);
+  const hierarchy = display.view.type === "table" && !display.view.groupBy
+    ? tableRecordTree(ui.sortedTableRecords(display), visible, collapsed.ids, filtered) : undefined;
+  const tableView = () => display.view.groupBy ? (
+    <div className="r3-groups">{ui.groupedRecords(display).map((group) => (
       <section className="r3-group" key={group.key}>
         <h4>{group.label || "グループ"} <small>{group.records.length}</small></h4>
         {table(group.records)}
       </section>
     ))}</div>
-  ) : table(visible);
-  const boardView = ui.boardConfig(display) ? (
+  ) : table(hierarchy?.rows ?? visible, hierarchy?.branches, filtered ? undefined : collapsed.toggle);
+  const boardView = () => ui.boardConfig(display) ? (
     <div className="r3-board">{ui.boardGroups(display).map((group) => (
       <section className="r3-board-column" key={group.key}
         aria-label={"グループ " + (group.label || "未設定")}>
@@ -604,19 +612,19 @@ function ReadOnlyDatabasePresentation({
       </section>
     ))}</div>
   ) : <p className="r3-empty">セレクト型のプロパティがありません。</p>;
-  const galleryView = display.view.groupBy ? (
-    <div className="r3-groups">{grouped.map((group) => (
+  const galleryView = () => display.view.groupBy ? (
+    <div className="r3-groups">{ui.groupedRecords(display).map((group) => (
       <section className="r3-group" key={group.key}>
         <h4>{group.label || "グループ"} <small>{group.records.length}</small></h4>
         <div className="r3-gallery">{group.records.map((record) => card(record))}</div>
       </section>
     ))}</div>
   ) : <div className="r3-gallery">{visible.map((record) => card(record))}</div>;
-  const dateProperty = ui.calendarProperty(display);
-  const undatedCount = dateProperty
-    ? ui.undatedRecords(display, dateProperty.id).length
-    : 0;
-  const calendarView = dateProperty ? (
+  const calendarView = () => {
+    const dateProperty = ui.calendarProperty(display);
+    if (!dateProperty) return <p className="r3-empty">日付型のプロパティがありません。</p>;
+    const undatedCount = ui.undatedRecords(display, dateProperty.id).length;
+    return (
     <>
       <div className="r3-month-nav">
         <p
@@ -649,10 +657,13 @@ function ReadOnlyDatabasePresentation({
         ))}
       </div>
     </>
-  ) : <p className="r3-empty">日付型のプロパティがありません。</p>;
-  const content = display.view.type === "table" ? tableView :
-    display.view.type === "board" ? boardView :
-    display.view.type === "gallery" ? galleryView : calendarView;
+    );
+  };
+  const content = display.view.type === "table" ? tableView() :
+    display.view.type === "board" ? boardView() :
+    display.view.type === "gallery" ? galleryView() :
+    display.view.type === "chart" ? <DatabaseChart key={display.view.id}
+      settings={display.view.chart} properties={display.settings.properties} rows={visible} /> : calendarView();
 
   return (
     <section className={"r3-db " + className} aria-label="データベース"
@@ -683,6 +694,28 @@ function ReadOnlyDatabasePresentation({
   );
 }
 
+function hasTableFilter(display: ui.DatabaseDisplay) {
+  return !!(display.view.filterText.trim() || display.data.filter.trim() || display.view.filter.conditions.length);
+}
+
+function useRecordBranches() {
+  const [ids, setIds] = useState<Set<string>>(() => new Set());
+  return {
+    ids,
+    toggle: (id: string) => setIds(previous => {
+      const next = new Set(previous);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    }),
+    expand: (id: string) => setIds(previous => {
+      if (!previous.has(id)) return previous;
+      const next = new Set(previous);
+      next.delete(id);
+      return next;
+    }),
+  };
+}
+
 function EditableDatabasePresentation({
   hideNavigation = false, recordBodies, renderLiveTable, tableLayout, externalRelatedItems = [],
   externalPropertyGroups = [], onOpenRelatedItem,
@@ -701,11 +734,18 @@ function EditableDatabasePresentation({
   const view = display.view;
   const [quickSearch, setQuickSearch] = useState("");
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(() => new Set());
+  const collapsed = useRecordBranches();
   const rawVisible = useMemo(() => ui.visibleRecords(tableLayout ?? display), [tableLayout, display]);
   const visible = useMemo(
     () => filterRecordsByKeyword(rawVisible, display.settings.properties, quickSearch),
     [rawVisible, display.settings.properties, quickSearch],
   );
+  const filtered = hasTableFilter(tableLayout ?? display) || !!quickSearch.trim();
+  const hierarchical = view.type === "table" && !view.groupBy;
+  const hierarchy = useMemo(() => hierarchical
+    ? tableRecordTree(ui.sortedTableRecords(tableLayout ?? display), visible, collapsed.ids, filtered) : undefined,
+    [hierarchical, tableLayout, display, visible, collapsed.ids, filtered]);
+  const selectedRows = (hierarchy?.selectable ?? visible).filter(record => selectedRowIds.has(record.pageId));
   const formulaPresets = useMemo(
     () => suggestFormulaPresets(display.settings.properties),
     [display.settings.properties],
@@ -1318,23 +1358,26 @@ function EditableDatabasePresentation({
     [value.records],
   );
   const table = (layoutRows: RecordProjection[], keyPrefix = "") => {
+    const tree = keyPrefix ? undefined : hierarchy;
     const rows = layoutRows.map(
       (record) => liveRecords.get(record.pageId) ?? record,
     );
+    const selectable = tree ? rows.filter(record => !tree.branches.get(record.pageId)?.context) : rows;
     const extras: RecordTableExtras = {
+      ...(tree ? {hierarchy: {branches: tree.branches, toggle: filtered ? undefined : collapsed.toggle, expand: collapsed.expand}} : {}),
       selectionHeader: (
         <th scope="col" className="r3-select-col">
           <input
             type="checkbox"
             aria-label="表示中のレコードをすべて選択"
             checked={
-              rows.length > 0 && rows.every((r) => selectedRowIds.has(r.pageId))
+              selectable.length > 0 && selectable.every((r) => selectedRowIds.has(r.pageId))
             }
             onChange={() =>
               setSelectedRowIds((prev) =>
                 toggleSelectAllRows(
                   prev,
-                  rows.map((r) => r.pageId),
+                  selectable.map((r) => r.pageId),
                 ),
               )
             }
@@ -1566,16 +1609,16 @@ function EditableDatabasePresentation({
           })}
         </>
       ),
-      footer: rows.length > 0 && (
+      footer: selectable.length > 0 && (
         <tfoot className="r3-table-summary">
           <tr>
             <td className="r3-select-col" />
             <td>
-              <span className="r3-summary-count">{rows.length} 件</span>
+              <span className="r3-summary-count">{selectable.length} 件</span>
             </td>
             {display.settings.properties.map((property) => {
               const mode = aggregations[property.id] ?? "none";
-              const result = computeColumnAggregation(rows, property, mode);
+              const result = computeColumnAggregation(selectable, property, mode);
               return (
                 <td key={property.id}>
                   <div className="r3-summary-cell">
@@ -1642,21 +1685,27 @@ function EditableDatabasePresentation({
             </tr>
           </thead>
           <tbody>
-            {rows.map((record) => (
+            {rows.map((record) => {
+              const branch = tree?.branches.get(record.pageId);
+              return (
               <tr
                 key={keyPrefix + record.pageId}
                 data-record-id={record.pageId}
                 className={
-                  selectedRowIds.has(record.pageId) ? "is-selected" : undefined
+                  !branch?.context && selectedRowIds.has(record.pageId) ? "is-selected" : undefined
                 }
               >
-                {extras.selectCell(record)}
+                {branch?.context ? <td /> : extras.selectCell(record)}
                 <td className="r3-cell-title">
+                  <div className="r3-record-tree-title">
+                  <RecordTreePrefix record={record} branch={branch} toggle={extras.hierarchy?.toggle} />
+                  {branch?.context && <span className="r3-record-context">祖先</span>}
                   <input
                     aria-label={"レコード名 " + ui.recordTitle(record)}
                     className="r3-title-input"
                     maxLength={500}
                     value={titleText(record)}
+                    disabled={branch?.context}
                     onChange={(event) => {
                       const value = event.target.value;
                       beginCellEdit(record, ui.TITLE_PROPERTY_ID);
@@ -1677,6 +1726,7 @@ function EditableDatabasePresentation({
                       }
                     }}
                   />
+                  </div>
                 </td>
                 {display.settings.properties.map((property) => (
                   <td
@@ -1694,6 +1744,7 @@ function EditableDatabasePresentation({
                       property={property}
                       ariaLabel={property.name + " " + ui.recordTitle(record)}
                       value={cellValue(record, property.id)}
+                      disabled={branch?.context}
                       onChange={(cell) => {
                         beginCellEdit(record, property.id);
                         setCellDraft(record, property.id, cell);
@@ -1718,7 +1769,7 @@ function EditableDatabasePresentation({
                     type="button"
                     aria-label={"複製 " + ui.recordTitle(record)}
                     title="レコードを複製"
-                    disabled={busy(record)}
+                    disabled={branch?.context || busy(record)}
                     onClick={() => duplicateRecord(record)}
                   >
                     <Copy size={13} aria-hidden="true" />
@@ -1727,14 +1778,14 @@ function EditableDatabasePresentation({
                     type="button"
                     aria-label={"ゴミ箱へ移動 " + ui.recordTitle(record)}
                     title="ゴミ箱へ移動"
-                    disabled={busy(record)}
+                    disabled={branch?.context || busy(record)}
                     onClick={() => trashRecord(record)}
                   >
                     <Trash2 size={13} aria-hidden="true" />
                   </button>
                 </td>
               </tr>
-            ))}
+            );})}
           </tbody>
           {extras.footer}
         </table>
@@ -1777,7 +1828,7 @@ function EditableDatabasePresentation({
     }
     if (!visible.length && !renderLiveTable)
       return <p className="r3-empty">アイテムがありません。</p>;
-    return table(visible);
+    return table(hierarchy?.rows ?? visible);
   };
 
   const board = () => {
@@ -1961,7 +2012,9 @@ function EditableDatabasePresentation({
         ? board()
         : view.type === "gallery"
           ? gallery()
-          : calendar();
+          : view.type === "chart"
+            ? <DatabaseChart key={view.id} settings={view.chart} properties={display.settings.properties} rows={visible} />
+            : calendar();
 
   const panelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
@@ -2173,6 +2226,7 @@ function EditableDatabasePresentation({
         >
           ＋ 並べ替え
         </button>
+        {view.type !== "chart" && <>
         <select
           aria-label="グループ化"
           value={view.groupBy?.propertyId ?? ""}
@@ -2209,6 +2263,7 @@ function EditableDatabasePresentation({
           <option value="asc">昇順</option>
           <option value="desc">降順</option>
         </select>
+        </>}
         <span className="r3-toolbar-spacer" />
         {tableTools}
         <button type="button" onClick={() => setPropertyForm((open) => !open)}>
@@ -2346,6 +2401,13 @@ function EditableDatabasePresentation({
           ＋ ビュー
         </button>
       </div>
+
+      {view.type === "chart" && <DatabaseChartControls
+        settings={view.chart}
+        properties={display.settings.properties}
+        onChange={(chart) => applyViewPatch({ chart })}
+        onClearGrouping={view.groupBy ? () => applyViewPatch({ groupBy: null }) : undefined}
+      />}
 
       </>}
       {hideNavigation && renderLiveTable && <div className="r3-db-toolbar">{tableTools}</div>}
@@ -2697,13 +2759,12 @@ function EditableDatabasePresentation({
           </div>
         </form>
       )}
-      {selectedRowIds.size > 0 && (
+      {selectedRows.length > 0 && (
         <div className="r3-bulk-bar" role="region" aria-label="選択レコードの一括操作">
-          <strong>{selectedRowIds.size} 件選択中</strong>
+          <strong>{selectedRows.length} 件選択中</strong>
           <button
             type="button"
             onClick={() => {
-              const selectedRows = visible.filter((r) => selectedRowIds.has(r.pageId));
               const csv = buildDatabaseCsv(
                 display.settings.properties,
                 selectedRows,
@@ -2727,12 +2788,11 @@ function EditableDatabasePresentation({
             type="button"
             className="r3-bulk-danger"
             onClick={async () => {
-              const targets = visible.filter((r) => selectedRowIds.has(r.pageId));
-              for (const rec of targets) {
+              for (const rec of selectedRows) {
                 await callbacks.trashRecord(rec.pageId, rec.revision);
               }
               setSelectedRowIds(new Set());
-              setNotice(`${targets.length} 件をゴミ箱へ移動しました`);
+              setNotice(`${selectedRows.length} 件をゴミ箱へ移動しました`);
             }}
           >
             選択行をゴミ箱へ

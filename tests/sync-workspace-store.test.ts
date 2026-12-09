@@ -509,6 +509,36 @@ describe("staging, applying and replay", () => {
     return { a, b, syncA, syncB, empty };
   }
 
+  it("round-trips subitems after a legacy checkpoint and applies detachment on an upgraded peer", () => {
+    const { a, b, syncA, syncB } = bootPair();
+    const repository = new RecordRepository(a.store);
+    const owner = a.store.create(null, "database", "Subitems");
+    const parent = repository.create(owner.id, "Parent", {});
+    const child = repository.create(owner.id, "Child", {});
+
+    function advance(revision: number) {
+      const commit = syncA.prepare()!;
+      syncA.recordResult(commit, applied(commit, revision));
+      const change = asChange(commit, revision);
+      syncB.stageChanges(changePage("workspace", "epoch-1", revision - 1, revision, [change]));
+      syncB.applyNext(change, () => {});
+      expect(syncB.status()).toMatchObject({appliedRevision: revision, pending: false});
+      return commit.checkpoint;
+    }
+
+    expect(advance(2).version).toBe(1);
+    repository.reparent(child.pageId, owner.id, child.revision, parent.pageId);
+    expect(advance(3).version).toBe(2);
+    const peer = new Store(b.path, {readOnly: true});
+    try {
+      expect(new RecordRepository(peer).projection(child.pageId).parentRecordId).toBe(parent.pageId);
+    } finally { peer.close(); }
+    repository.reparent(child.pageId, owner.id, child.revision + 1, null);
+    expect(advance(4).version).toBe(1);
+    expect(new RecordRepository(b.store).projection(child.pageId)).toMatchObject({revision: 2});
+    expect(new RecordRepository(b.store).projection(child.pageId).parentRecordId).toBeUndefined();
+  });
+
   it("applies contiguous changes, recomputes the Store body and rejects replay rewrites", () => {
     const { a, b, syncA, syncB } = bootPair();
     const page = a.store.create(null, "page", "One page");

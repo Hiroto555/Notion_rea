@@ -50,6 +50,18 @@ describe("conflict record comparison", () => {
       expect(compareConflictRecords(renamed, trashed).differences[0]).toMatchObject({
         local: {title: "Renamed", deletedAt: null}, remote: {title: "Renamed", deletedAt: expect.any(Number)},
       });
+      const parent = records.create(database.id, "Parent", {});
+      const child = records.create(database.id, "Child", {});
+      const flat = buildWorkspaceCheckpoint(store.db);
+      records.reparent(child.pageId, database.id, child.revision, parent.pageId);
+      const hierarchy = buildWorkspaceCheckpoint(store.db);
+      expect(flat.version).toBe(1);
+      expect(hierarchy.version).toBe(2);
+      expect(compareConflictRecords(JSON.stringify(flat), JSON.stringify(hierarchy)).differences).toEqual([
+        expect.objectContaining({pageId: child.pageId, change: "changed",
+          local: expect.objectContaining({parentRecordId: null}),
+          remote: expect.objectContaining({parentRecordId: parent.pageId})}),
+      ]);
     } finally {store.close(); rmSync(root, {recursive: true, force: true});}
   });
   it("detects added, deleted, changed, moved and unchanged memberships", () => {

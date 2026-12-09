@@ -65,7 +65,7 @@ export function commitDatabaseOperation(store: Store, input: DatabaseOperation):
         requireOwner(store, page, command.revision);
         if (command.kind === "createRecord") {
           validateInitialValues(page.database!.properties, command.values);
-          const record = records.createInTransaction(page.id, command.title, command.values as Record<string, FilterValue>);
+          const record = records.createInTransaction(page.id, command.title, command.values as Record<string, FilterValue>, command.parent);
           outcome = {...result(operation, hash, "applied"), page: store.get(record.pageId), record,
             database: records.databaseProjection(page.id)};
         } else {

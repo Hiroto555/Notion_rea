@@ -32,6 +32,7 @@ import type { WorkspaceConflictResolutionTarget } from "../shared/workspace-conf
 import { assertPendingConflictDecision, completeConflictDecision } from "./conflict-decision";
 import {
   buildWorkspaceCheckpoint,
+  insertCheckpointMemberships,
   installWorkspaceSyncTriggers,
   pageSearchBody,
   validateWorkspaceCheckpoint,
@@ -1454,10 +1455,7 @@ export class WorkspaceSyncStore {
       "INSERT INTO record_databases(database_page_id) VALUES(?)",
       tables.record_databases,
     );
-    insert(
-      "INSERT INTO record_memberships(page_id,database_page_id,position,values_json) VALUES(?,?,?,?)",
-      tables.record_memberships,
-    );
+    insertCheckpointMemberships(db, checkpoint.version, tables.record_memberships);
     insert(
       "INSERT INTO record_value_versions(version_id,values_json) VALUES(?,?)",
       tables.record_value_versions,

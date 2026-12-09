@@ -2,6 +2,7 @@ import {
   deleteView,
   moveView,
   normalizeDatabaseData,
+  observedViewField,
   setActiveView,
   updateView,
 } from "../database/model";
@@ -130,6 +131,7 @@ export function applySettingsIntent(
         "filter",
         "sorts",
         "groupBy",
+        "chart",
       ];
       if (
         !view ||
@@ -142,7 +144,7 @@ export function applySettingsIntent(
         keys.some(
           (k) =>
             !sameSettingsValue(
-              (view as unknown as Record<string, unknown>)[k],
+              observedViewField(view, k),
               (command.base as Record<string, unknown>)[k],
             ),
         )

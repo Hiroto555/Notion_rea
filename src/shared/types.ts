@@ -1,6 +1,7 @@
 import { ATTACHMENT_MAX_BASE64, isAttachmentReference, parseAssetURL } from "./assets";
 import { archiveTargetSchema, archiveCursorSchema } from "./conflict-recovery";
 import type { PageWidth } from "./page-layout";
+import type { DatabaseChartSettings } from "./database-chart";
 import { z } from "zod";
 import { syncConnectionInputSchema } from "./sync-management";
 import { crashRecoverySnapshotSchema } from "./crash-recovery";
@@ -36,6 +37,8 @@ export type RecordRow = {
 export type RecordProjection = Readonly<{
   pageId: string;
   databasePageId: string;
+  /** Absent in older operation receipts; equivalent to a top-level record. */
+  parentRecordId?: string | null;
   revision: number;
   title: string;
   icon: string;
@@ -58,6 +61,7 @@ export type DatabaseCallbacks = {
   createRecord: (input: {
     title: string;
     values: Record<string, FilterValue>;
+    parent?: { pageId: string; revision: number };
   }) => Promise<RecordProjection>;
   patchRecord: (
     pageId: string,
@@ -110,6 +114,13 @@ export type RecordRequest =
       patch: RecordPatch;
     }
   | {
+      type: "record:reparent";
+      pageId: string;
+      databasePageId: string;
+      revision: number;
+      parentRecordId: string | null;
+    }
+  | {
       type: "record:trash" | "record:restore" | "record:duplicate";
       databasePageId?: string;
       pageId: string;
@@ -125,7 +136,7 @@ export type RecordRequest =
 /** Document identity is page identity; a block reference is (pageId, blockId). */
 export type EditorDocumentId = Page["id"];
 export const DATABASE_SCHEMA_VERSION = 2;
-export type DatabaseViewType = "table" | "board" | "calendar" | "gallery";
+export type DatabaseViewType = "table" | "board" | "calendar" | "gallery" | "chart";
 export type FilterOperator =
   | "contains"
   | "not_contains"
@@ -178,6 +189,7 @@ export type DatabaseView = {
   filter: FilterGroup;
   sorts: SortRule[];
   groupBy: GroupRule | null;
+  chart?: DatabaseChartSettings | null;
 };
 export type DatabaseData = {
   schemaVersion: typeof DATABASE_SCHEMA_VERSION;
@@ -339,6 +351,7 @@ export const databaseOperationSchema = z.object({
       title: z.string().max(500), settings: databaseSettingsSchema}).strict(),
     z.object({kind: z.literal("createRecord"), databasePageId: z.string().min(1).max(500),
       revision: z.number().int().nonnegative().safe(), title: z.string().max(500),
+      parent: z.object({pageId: z.string().min(1).max(500), revision: z.number().int().nonnegative().safe()}).strict().optional(),
       values: recordValuePatchSchema.refine((values) => Object.values(values).every((value) => value !== null), "Null initial value")}).strict(),
     z.object({kind: z.literal("updateDatabase"), databasePageId: z.string().min(1).max(500),
       revision: z.number().int().nonnegative().safe().max(Number.MAX_SAFE_INTEGER - 1),
@@ -530,6 +543,13 @@ export const requestSchema = z.discriminatedUnion("type", [
         .strict(),
     })
     .strict(),
+  z.object({
+    type: z.literal("record:reparent"),
+    pageId: z.string().min(1).max(500),
+    databasePageId: z.string().min(1).max(500),
+    revision: z.number().int().nonnegative().safe(),
+    parentRecordId: z.string().min(1).max(500).nullable(),
+  }).strict(),
   z.object({
     type: z.literal("create"),
     parentId: z.string().nullable(),

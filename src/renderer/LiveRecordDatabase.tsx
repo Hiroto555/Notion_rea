@@ -22,7 +22,9 @@ export function LiveRecordDatabase({ databasePageId, workspace, attachments, pag
   snapshotRecords: ReadonlyMap<string, RecordProjection>;
   registeredDatabaseIds: ReadonlySet<string>;
   onOpenRelatedItem: (id: string) => void;
-  lifecycle: Pick<DatabaseCallbacks, 'trashRecord' | 'duplicateRecord' | 'restoreRecord'>;
+  lifecycle: Pick<DatabaseCallbacks, 'trashRecord' | 'duplicateRecord' | 'restoreRecord'> & {
+    reparentRecord: (id: string, revision: number, parent: string | null) => Promise<RecordProjection>;
+  };
   databases: DatabaseSessionCoordinator;
   sessions: EditSessionCoordinator;
   numberDrafts: Record<string, Record<string, string>>;
@@ -123,6 +125,12 @@ export function LiveRecordDatabase({ databasePageId, workspace, attachments, pag
     onInputTextChange={onNumberDraft} onOpenRecord={onOpenRecord} onResolve={(id) => void sessions.resolve(id)}
     onDuplicate={record => void lifecycle.duplicateRecord(record.pageId, record.revision).catch(onError)}
     onTrash={record => void lifecycle.trashRecord(record.pageId, record.revision).catch(onError)}
+    parentCandidates={records}
+    onCreateChild={creatingRecord || database.state !== 'saved' ? undefined : record => {
+      if (['pending', 'saving'].includes(states[record.pageId]?.status ?? '')) return;
+      void onCreateRecord({title: '無題', values: {}, parent: {pageId: record.pageId, revision: record.revision}}).catch(onError);
+    }}
+    onReparent={(record, parent) => void lifecycle.reparentRecord(record.pageId, record.revision, parent).catch(onError)}
     onPatch={(id, patch) => {
       try {
         capture(id, currentRecords.get(id)!.revision, patch);

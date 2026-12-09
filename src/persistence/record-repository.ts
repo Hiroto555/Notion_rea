@@ -9,8 +9,10 @@ import {
   type DatabaseSettings,
   type DatabaseProjection,
 } from "../shared/types";
-import type { Store } from "./store";
+import { assertRecordHierarchy } from "../shared/record-hierarchy";
 import { assertRecordAttachment } from "./assets";
+import { enableRecordHierarchy, recordParentColumn } from "./record-version";
+import type { Store } from "./store";
 
 /** Record commands are available through IPC, but the experimental schema is
  * not enabled by startup. Migration/versioning, recovery and UI integration
@@ -91,6 +93,7 @@ export class RecordRepository {
     return {
       pageId,
       databasePageId: member.database_page_id,
+      ...(member.parent_record_id === null ? {} : { parentRecordId: member.parent_record_id }),
       revision: page.revision,
       title: page.title,
       icon: page.icon,
@@ -106,22 +109,26 @@ export class RecordRepository {
   projectionsForDatabase(databasePageId: string): RecordProjection[] {
     const rows = this.store.db
       .prepare(
-        "SELECT page_id,database_page_id,values_json FROM record_memberships WHERE database_page_id=? ORDER BY position,page_id",
+        `SELECT page_id,database_page_id,values_json,${recordParentColumn(this.store.db)} AS parent_record_id FROM record_memberships WHERE database_page_id=? ORDER BY position,page_id`,
       )
       .all(databasePageId) as {
       page_id: string;
       database_page_id: string;
       values_json: string;
+      parent_record_id: string | null;
     }[];
-    return rows.map((row) =>
-      this.readProjection(row.page_id, row.database_page_id, row.values_json),
+    const records = rows.map((row) =>
+      this.readProjection(row.page_id, row.database_page_id, row.values_json, row.parent_record_id),
     );
+    assertRecordHierarchy(records);
+    return records;
   }
 
   private readProjection(
     pageId: string,
     databasePageId: string,
     valuesJson: string,
+    parentRecordId: string | null,
   ): RecordProjection {
     const page = this.store.get(pageId);
     if (page.documentError)
@@ -131,6 +138,7 @@ export class RecordRepository {
     return {
       pageId,
       databasePageId,
+      ...(parentRecordId === null ? {} : { parentRecordId }),
       revision: page.revision,
       title: page.title,
       icon: page.icon,
@@ -194,6 +202,7 @@ export class RecordRepository {
     databasePageId: string,
     title: string,
     values: Record<string, FilterValue>,
+    parent?: { pageId: string; revision: number },
   ): RecordProjection {
     this.requireTransaction();
     requestSchema.parse({
@@ -218,6 +227,11 @@ export class RecordRepository {
           .get(databasePageId)
       )
         throw new Error("レコードの作成先を開けません。");
+      if (parent) {
+        const target = this.liveRecord(parent.pageId, databasePageId);
+        if (target.revision !== parent.revision) throw new Error("親の版が変わりました。");
+        enableRecordHierarchy(this.store.db);
+      }
       const id = this.store.allocatePageId(),
         now = Date.now();
       const row = this.store.db
@@ -247,7 +261,45 @@ export class RecordRepository {
         true,
       );
       this.attachForMigration(id, databasePageId, position, clean);
+      if (parent) this.writeRecordParent(id, parent.pageId);
       return this.projection(id);
+  }
+
+  reparent(pageId: string, databasePageId: string, revision: number, parentRecordId: string | null): RecordProjection {
+    requestSchema.parse({ type: "record:reparent", pageId, databasePageId, revision, parentRecordId });
+    return this.store.transaction(() => {
+      this.store.assertRecordWriteSchema();
+      const page = this.liveRecord(pageId, databasePageId);
+      const owner = this.store.get(databasePageId);
+      if (owner.kind !== "database" || !owner.database || owner.deletedAt !== null || owner.documentError)
+        throw new Error("データベースを編集できません。");
+      if (page.revision !== revision) throw new Error("保存の競合を検出しました。");
+      if (parentRecordId !== null) this.liveRecord(parentRecordId, databasePageId);
+      if (this.member(pageId).parent_record_id === parentRecordId) return this.projection(pageId);
+      if (!Number.isSafeInteger(revision + 1)) throw new Error("Record revision limit reached");
+      const records = this.projectionsForDatabase(databasePageId);
+      assertRecordHierarchy(records.map(record => record.pageId === pageId
+        ? { ...record, parentRecordId } : record));
+      enableRecordHierarchy(this.store.db);
+      this.writeRecordParent(pageId, parentRecordId);
+      this.store.write({ ...page, revision: revision + 1, updatedAt: Date.now() });
+      return this.projection(pageId);
+    });
+  }
+
+  private liveRecord(id: string, owner: string): Page {
+    const page = this.store.get(id);
+    if (this.member(id).database_page_id !== owner || page.deletedAt !== null ||
+        page.kind !== "page" || page.database !== null || page.documentError)
+      throw new Error("同じデータベース内の削除されていないレコードを選んでください。");
+    return page;
+  }
+
+  /** Internal copy/write primitive; callers validate the graph in their transaction. */
+  writeRecordParent(pageId: string, parentRecordId: string | null): void {
+    this.requireTransaction();
+    this.store.db.prepare("UPDATE record_memberships SET parent_record_id=? WHERE page_id=?")
+      .run(parentRecordId, pageId);
   }
 
   databaseProjection(databasePageId: string): DatabaseProjection {
@@ -263,17 +315,12 @@ export class RecordRepository {
     )
       throw new Error("データベースを開けません。");
     const { rows: _rows, ...settings } = database.database;
-    const members = this.store.db
-      .prepare(
-        "SELECT page_id FROM record_memberships WHERE database_page_id=? ORDER BY position,page_id",
-      )
-      .all(databasePageId) as { page_id: string }[];
     return {
       settings,
       revision: database.revision,
       // Include independently trashed records so the UI can offer restore;
       // normal table/board/calendar/gallery views filter by deletedAt.
-      records: members.map((member) => this.projection(member.page_id)),
+      records: this.projectionsForDatabase(databasePageId),
     };
   }
 
@@ -466,10 +513,10 @@ export class RecordRepository {
   private member(pageId: string) {
     const row = this.store.db
       .prepare(
-        "SELECT database_page_id,values_json FROM record_memberships WHERE page_id=?",
+        `SELECT database_page_id,values_json,${recordParentColumn(this.store.db)} AS parent_record_id FROM record_memberships WHERE page_id=?`,
       )
       .get(pageId) as
-      { database_page_id: string; values_json: string } | undefined;
+      { database_page_id: string; values_json: string; parent_record_id: string | null } | undefined;
     if (!row) throw new Error("Record membership not found");
     return row;
   }

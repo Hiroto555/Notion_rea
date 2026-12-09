@@ -15,6 +15,7 @@ import {
   legacySortValue,
   moveView,
   newId,
+  observedViewField,
   propertyType,
   queryRows,
   setActiveView,
@@ -108,6 +109,19 @@ export function visibleRecords(display: DatabaseDisplay): RecordProjection[] {
   return queryRows(display.data).flatMap((row) => {
     const record = byId.get(row.id);
     return record ? [record] : [];
+  });
+}
+
+export function sortedTableRecords(display: DatabaseDisplay): RecordProjection[] {
+  const { data, view } = display;
+  return visibleRecords({
+    ...display,
+    data: {
+      ...data,
+      filter: "",
+      views: data.views.map(candidate => candidate.id === view.id
+        ? { ...candidate, filterText: "", filter: {...view.filter, conditions: []} } : candidate),
+    },
   });
 }
 
@@ -486,7 +500,7 @@ export function viewBaseForPatch(
 ): Partial<DatabaseView> {
   const base: Record<string, unknown> = {};
   for (const key of Object.keys(patch))
-    base[key] = (view as unknown as Record<string, unknown>)[key];
+    base[key] = observedViewField(view, key);
   return base as Partial<DatabaseView>;
 }
 

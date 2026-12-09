@@ -208,7 +208,7 @@ export class RecordLifecycle {
       if (title.length > 500) throw new Error("Copied title exceeds the limit");
       const copyId = this.store.allocatePageId(),
         now = Date.now(),
-        values = this.records.projection(id).values;
+        { values, parentRecordId } = this.records.projection(id);
       const position =
         this.members(database.id).reduce(
           (max, x) => Math.max(max, x.position),
@@ -232,6 +232,8 @@ export class RecordLifecycle {
       this.records.attachForMigration(copyId, database.id, position, {
         ...values,
       });
+      if (parentRecordId && this.record(parentRecordId).deletedAt === null)
+        this.records.writeRecordParent(copyId, parentRecordId);
       return this.records.projection(copyId);
     });
   }
@@ -249,6 +251,7 @@ export class RecordLifecycle {
         throw new Error("Database still contains legacy rows");
       const title = source.title + " のコピー";
       if (title.length > 500) throw new Error("Copied title exceeds the limit");
+      const projections = new Map(this.records.projectionsForDatabase(id).map(record => [record.pageId, record]));
       const active = members
         .map((member) => ({ member, page: this.record(member.page_id) }))
         .filter(({ page }) => page.deletedAt === null);
@@ -277,7 +280,7 @@ export class RecordLifecycle {
       this.records.registerDatabase(copiedDatabaseId);
       for (const { member, page } of active) {
         const pageId = mapping.get(page.id)!,
-          values = this.records.projection(page.id).values;
+          values = projections.get(page.id)!.values;
         this.store.write(
           {
             ...page,
@@ -297,6 +300,11 @@ export class RecordLifecycle {
           member.position,
           { ...values },
         );
+      }
+      for (const { page } of active) {
+        const parent = projections.get(page.id)!.parentRecordId;
+        const copiedParent = parent && mapping.get(parent);
+        if (copiedParent) this.records.writeRecordParent(mapping.get(page.id)!, copiedParent);
       }
       return this.store.get(copiedDatabaseId);
     });
