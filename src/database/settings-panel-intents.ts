@@ -5,6 +5,7 @@ import type {
 } from "../shared/types";
 import type { SettingsIntent } from "../renderer/settings-intent";
 import { addView, duplicateView } from "./model";
+import { viewBaseForPatch } from "./database-ui";
 
 /** Create IDs at the input boundary once. The resulting intent is replayable
  * without regenerating a view, filter or sort identity. */
@@ -51,13 +52,10 @@ export function viewPatchIntent(
   view: DatabaseView,
   patch: Partial<Omit<DatabaseView, "id">>,
 ): SettingsIntent {
-  const base = Object.fromEntries(
-    Object.keys(patch).map((key) => [key, view[key as keyof typeof patch]]),
-  );
   return {
     kind: "viewPatch",
     viewId: view.id,
-    base: structuredClone(base),
+    base: structuredClone(viewBaseForPatch(view, patch)),
     patch: structuredClone(patch),
   };
 }

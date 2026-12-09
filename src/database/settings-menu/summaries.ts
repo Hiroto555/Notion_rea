@@ -110,7 +110,7 @@ export function summarizeView(
     kind: "sort",
     text: `${propertyName(properties, sort.propertyId)} ${sortDirection(sort.direction)}`,
   }));
-  const group = view.groupBy
+  const group = view.type !== "chart" && view.groupBy
     ? {
         id: `group:${view.groupBy.propertyId}`,
         kind: "group" as const,

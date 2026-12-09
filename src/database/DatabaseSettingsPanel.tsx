@@ -26,6 +26,7 @@ import type {
 import type { SettingsIntent } from "../renderer/settings-intent";
 import { composing } from "../shared/keyboard";
 import { FilterBuilder } from "./FilterBuilder";
+import { DatabaseChartControls } from "./DatabaseChart";
 import { VIEW_TYPES, VIEW_TYPE_LABELS, newId } from "./model";
 import {
   createViewIntent,
@@ -309,6 +310,13 @@ export function DatabaseSettingsPanel({
             </div>
           </div>
 
+          {view.type === "chart" && <DatabaseChartControls
+            settings={view.chart}
+            properties={settings.properties}
+            onChange={(chart) => patch({ chart })}
+            onClearGrouping={view.groupBy ? () => patch({ groupBy: null }) : undefined}
+          />}
+
           <div className="r7-condition-row">
             <button
               ref={searchToggle}
@@ -506,7 +514,7 @@ export function DatabaseSettingsPanel({
                       ＋ 並べ替えを追加
                     </button>
                   </section>
-                  <section aria-label="ビューのグループ">
+                  {view.type !== "chart" && <section aria-label="ビューのグループ">
                     <h4>グループ</h4>
                     <div className="r5-group-row">
                       <select
@@ -551,7 +559,7 @@ export function DatabaseSettingsPanel({
                         </select>
                       )}
                     </div>
-                  </section>
+                  </section>}
                 </>
               )}
             </SettingsMenu>
