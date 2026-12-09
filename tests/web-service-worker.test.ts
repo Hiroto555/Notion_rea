@@ -29,6 +29,7 @@ function harness(scope: string) {
         async match(url: string) { return entries.get(url)?.clone(); },
       };
     },
+    async has(name: string) { return versions.has(name); },
     async keys() { return [...versions.keys()]; },
     async delete(name: string) { return versions.delete(name); },
   };
@@ -139,5 +140,22 @@ describe("Folio Service Worker", () => {
     remote.clear();
     expect(await (await old.request("./", { navigation: true }))?.text()).toBe("Folio old");
     expect(await (await old.request("assets/record-old.js"))?.text()).toBe("record old");
+  });
+
+  it("preserves the active cache when reinstalling that version during a failed rollback", async () => {
+    const { caches, worker, remote } = harness("https://folio.test/folio/");
+    const active = worker("active");
+    await active.install();
+    await active.activate();
+    const waiting = worker("waiting");
+    await waiting.install();
+
+    const rollback = worker("active");
+    remote.delete("https://folio.test/folio/assets/record-active.js");
+    await expect(rollback.install()).rejects.toThrow("offline or missing");
+    expect(await caches.keys()).toEqual([active.cache, waiting.cache]);
+    remote.clear();
+    expect(await (await active.request("./", { navigation: true }))?.text()).toBe("Folio active");
+    expect(await (await active.request("assets/record-active.js"))?.text()).toBe("record active");
   });
 });

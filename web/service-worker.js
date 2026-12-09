@@ -8,12 +8,14 @@ const assets = new Map(PRECACHE.entries.map(([name, integrity]) => [
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
+    const alreadyCached = await caches.has(cacheName);
     try {
       const cache = await caches.open(cacheName);
       await cache.addAll([...assets].map(([url, integrity]) =>
         new Request(url, { cache: "reload", credentials: "omit", redirect: "error", integrity })));
     } catch (error) {
-      await caches.delete(cacheName);
+      // A rollback can install the active version again. addAll is atomic.
+      if (!alreadyCached) await caches.delete(cacheName);
       throw error;
     }
   })());
