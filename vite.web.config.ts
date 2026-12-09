@@ -34,7 +34,7 @@ function webPwa(): Plugin {
     apply: "build",
     transformIndexHtml: {
       order: "post",
-      handler: () => [{ tag: "link", attrs: { rel: "manifest", href: "./manifest.webmanifest" } }],
+      handler: () => [{ tag: "link", attrs: { rel: "manifest", href: "./manifest.webmanifest" }, injectTo: "head" }],
     },
     generateBundle: {
       order: "post",

@@ -17,7 +17,7 @@ assert.equal(directives["worker-src"], "'self'");
 assert.equal(directives["manifest-src"], "'self'");
 assert.match(csp, /(?:^|; )img-src 'self' data: blob:(?:;|$)/);
 assert.doesNotMatch(html, /folio-asset:|localhost|127\.0\.0\.1/);
-assert.match(html, /<link rel="manifest" href="\.\/manifest\.webmanifest">/);
+assert.match(html, /Content-Security-Policy[\s\S]*<link rel="manifest" href="\.\/manifest\.webmanifest">/);
 const refs = [...html.matchAll(/<(?:script|link)\b[^>]*?(?:src|href)="([^"]+)"/gi)].map((m) => m[1]);
 assert.ok(refs.some((ref) => ref.endsWith(".js")) && refs.some((ref) => ref.endsWith(".css")));
 
