@@ -16,6 +16,7 @@ import { composing } from "../shared/keyboard";
 import type { FilterValue, Property, RecordProjection } from "../shared/types";
 import { draftValueFor, type RecordDraft } from "./database-ui";
 import { PropertyField } from "./PropertyField";
+import type { RecordAttachmentActions } from "../shared/assets";
 import { SettingsMenu } from "./settings-menu/SettingsMenu";
 import "./database.css";
 import "./record-page.css";
@@ -34,6 +35,7 @@ export type RecordPageProps = {
   /** Unsaved title/values owned by Core's PendingEdits. */
   draft: RecordDraft;
   properties: readonly Property[];
+  attachments?: RecordAttachmentActions;
   /** Omit for legacy all-type editing; Core advertises the supported R4 types. */
   editablePropertyTypes?: readonly Property["type"][];
   /** Raw numeric form text belongs to App, including incomplete '-' / '.'. */
@@ -89,6 +91,7 @@ export function RecordPage({
   draft,
   properties,
   editablePropertyTypes,
+  attachments,
   propertyInputTexts,
   onPropertyInputTextChange,
   saveState = "idle",
@@ -453,6 +456,7 @@ export function RecordPage({
                   <dd>
                     <PropertyField
                       id={id}
+                      attachments={attachments}
                       property={property}
                       value={draftValueFor(draft, record, property.id)}
                       inputText={propertyInputTexts?.[property.id]}

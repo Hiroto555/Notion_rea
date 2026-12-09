@@ -1,4 +1,6 @@
 import type { FilterValue, Property } from "../shared/types";
+import type { RecordAttachmentActions } from "../shared/assets";
+import { AttachmentField } from "./AttachmentField";
 import { cellPatchValue } from "./database-ui";
 import { parsePropertyNumberInput } from "./property-number-input";
 import { detectSmartTextMeta } from "./timeline-view";
@@ -15,6 +17,7 @@ export function PropertyField({
   ariaLabel,
   id,
   disabled = false,
+  attachments,
   inputText,
   onInputTextChange,
   onChange,
@@ -24,11 +27,16 @@ export function PropertyField({
   ariaLabel?: string;
   id?: string;
   disabled?: boolean;
+  attachments?: RecordAttachmentActions;
   /** Optional App-owned numeric text, including incomplete '-' / '1e'. */
   inputText?: string;
   onInputTextChange?: (text: string) => void;
   onChange: (value: FilterValue | null) => void;
 }) {
+  if (property.type === "attachment")
+    return <AttachmentField value={value} id={id} ariaLabel={ariaLabel} disabled={disabled}
+      actions={attachments} onChange={onChange} />;
+
   const text = value === undefined || value === null ? "" : String(value);
   const commit = (raw: string | boolean) =>
     onChange(cellPatchValue(property, raw));

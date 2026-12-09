@@ -372,6 +372,7 @@ it("classifies every request and enforces the read/checkpoint/write guard before
     "attachBytes": "write",
     "purgeTrash": "maintenance",
     "downloadAttachment": "read",
+    "attachmentInfo": "read",
     "openExternal": "read",
     "export": "read",
     "exportWorkspaceMarkdown": "read",

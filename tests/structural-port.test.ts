@@ -220,13 +220,13 @@ describe("StructurePort over the real lane", () => {
     }
   });
 
-  it("previews, commits and resolves a property change verbatim", async () => {
+  it.each(["checkbox", "attachment"] as const)("previews, commits and resolves adding a property of type %s verbatim", async (type) => {
     const f = propertyFixture();
     try {
       const { bindings, sent } = structuralLane(f);
       const change = {
         kind: "add" as const,
-        property: { id: "added", name: "新列", type: "checkbox" as const },
+        property: { id: "added", name: "新列", type },
       };
       const owner = f.store.get(f.owner.id);
       const preview = await bindings.writable.structure.previewProperty(

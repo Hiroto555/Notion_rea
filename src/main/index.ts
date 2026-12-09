@@ -68,7 +68,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { Store } from "../persistence/store";
 import { seed } from "../persistence/seed";
-import { attachBuffer, decodeAttachment, attachFile, resolveAsset } from "../persistence/assets";
+import { attachBuffer, decodeAttachment, attachFile, resolveAsset, resolveRegisteredAsset } from "../persistence/assets";
 import { workspacePath, migrateWorkspace } from "../persistence/workspace";
 import { FILE_MAX_BYTES } from "../shared/limits";
 import { parseRecovery } from "../shared/recovery";
@@ -648,6 +648,10 @@ if (startupError) {
           const write = () => exportWorkspaceMarkdown(store, assets, parent);
           return nativeMaintenance ? nativeMaintenance.withScope({kind: "raw-rescue", parent}, assertPrivateOperationAuthority, write) : write();
         }
+        if (req.type === "attachmentInfo") {
+          const {name} = resolveRegisteredAsset(store.db, assets, req.url);
+          return {name};
+        }
         if (req.type === "downloadAttachment") {
           const asset = resolveAsset(store.db, assets, req.url);
           const result = await dialog.showSaveDialog(win, {
@@ -676,7 +680,7 @@ if (startupError) {
           if (result.canceled) return null;
           const file = result.filePaths[0];
           // Capacity may have changed while the native picker was open.
-          return attachFile(store.db, assets, file, bytes => storage.admitAttachment(bytes));
+          return attachFile(store.db, assets, file, bytes => storage.admitAttachment(bytes), privatePersistence);
         }
         if (req.type === "recover") {
           const selected = await dialog.showOpenDialog(win, {

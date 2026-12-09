@@ -169,6 +169,7 @@ export function evaluateFormula(
       const prop = properties.find((p) => p.name === normalized || p.id === normalized);
       if (!prop) return null;
       const val = recordValue(record, prop.id);
+      if (prop.type === "attachment") return val === undefined ? null : true;
       if (val === undefined) return null;
       return val;
     };

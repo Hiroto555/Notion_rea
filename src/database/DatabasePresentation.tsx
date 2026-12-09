@@ -1277,7 +1277,7 @@ function EditableDatabasePresentation({
   ];
   const groupOptions = [
     { id: "title", name: "名前" },
-    ...display.settings.properties,
+    ...display.settings.properties.filter((property) => property.type !== "attachment"),
   ];
 
   const chips = (record: RecordProjection) => (

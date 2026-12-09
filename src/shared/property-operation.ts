@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { isAttachmentReference } from "./assets";
 import type { DatabaseProjection, FilterValue, Page, Property, RecordProjection } from "./types";
 
 const id = z.string().min(1).max(500);
 const revision = z.number().int().nonnegative().safe().max(Number.MAX_SAFE_INTEGER - 1);
-export const propertyTypeSchema = z.enum(["text", "number", "checkbox", "date", "select"]);
+export const propertyTypeSchema = z.enum(["text", "number", "checkbox", "date", "select", "attachment"]);
 const options = z.array(z.string().min(1).max(200)).max(1000)
   .refine((items) => new Set(items).size === items.length, "選択肢が重複しています。");
 const shape = {type: propertyTypeSchema, options: options.optional()};
@@ -67,6 +68,10 @@ export function isStrictDate(value: string): boolean {
 export function convertPropertyValue(value: FilterValue, source: Property, target: Property):
   {ok: true; value: FilterValue} | {ok: false; message: string} {
   const fail = (message: string) => ({ok: false as const, message});
+  if (source.type === "attachment" || target.type === "attachment")
+    return source.type === target.type && isAttachmentReference(value)
+      ? {ok: true, value}
+      : fail("添付ファイルは他の列型に変換できません。原値を保持します。");
   const validSource = source.type === "number" ? typeof value === "number" && Number.isFinite(value)
     : source.type === "checkbox" ? typeof value === "boolean"
     : source.type === "date" ? typeof value === "string" && (value === "" || isStrictDate(value))

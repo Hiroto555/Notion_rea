@@ -4,14 +4,19 @@ import { fileFits } from "../shared/limits";
 /** Reject unknown or lossy data instead of normalizing it away. */
 export function isLosslessDatabaseData(value: unknown): boolean {
   const result = normalizeDatabaseData(value);
+  if (!result.ok) return false;
+  const attachments = new Set(result.data.properties
+    .filter((property) => property.type === "attachment")
+    .map((property) => property.id));
   return (
-    result.ok &&
     hasOnlyKnownFields(value) &&
     preservesKnownInput(value, result.data) &&
     !result.data.rows.some(
       (row) =>
         row.title.length > 500 ||
         Object.keys(row.values).length > 1000 ||
+        // Attachments belong in the registered record store, not the legacy rows array.
+        (attachments.size > 0 && Object.keys(row.values).some((key) => attachments.has(key))) ||
         !fileFits(JSON.stringify(row.values)),
     )
   );

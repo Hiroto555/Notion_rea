@@ -326,6 +326,8 @@ function typedScalar(
 ): CopyScalar {
   const scalar = copyScalar(value, code);
   switch (property.type) {
+    case "attachment":
+      throw new CollaborationError(code);
     case "text":
       demand(typeof scalar === "string", code);
       return scalar;
