@@ -47,7 +47,7 @@ const receipt = z.object({
 }).strict();
 const archive = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("property"), operationId: id, source: z.json(), previewHash: digest }).strict(),
-  z.object({ kind: z.literal("migration"), operationId: id, source: z.json(), sourceFingerprint: digest,
+  z.object({ kind: z.literal("migration"), operationId: id, source: z.object({ registration: z.json().optional() }).catchall(z.json()), sourceFingerprint: digest,
     legacyIds: z.array(z.tuple([id, id])) }).strict(),
 ]);
 const assetWire = z.object({
