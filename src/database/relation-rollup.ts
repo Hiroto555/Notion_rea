@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 export type RollupAggregation =
   | "count"
   | "count_unique"
@@ -171,11 +172,11 @@ export function computeRollupValue(
 }
 
 export function loadRelationConfig(databasePageId?: string): DatabaseRelationConfig {
-  if (!databasePageId || typeof window === "undefined" || !window.localStorage) {
+  if (!databasePageId || !rendererUiStorage()) {
     return emptyRelationConfig();
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_PREFIX + databasePageId);
+    const raw = rendererUiStorage()?.getItem(STORAGE_PREFIX + databasePageId);
     if (!raw) return emptyRelationConfig();
     const parsed = JSON.parse(raw) as Partial<DatabaseRelationConfig>;
     return {
@@ -192,11 +193,11 @@ export function saveRelationConfig(
   databasePageId: string | undefined,
   config: DatabaseRelationConfig,
 ): void {
-  if (!databasePageId || typeof window === "undefined" || !window.localStorage) {
+  if (!databasePageId || !rendererUiStorage()) {
     return;
   }
   try {
-    window.localStorage.setItem(
+    rendererUiStorage()?.setItem(
       STORAGE_PREFIX + databasePageId,
       JSON.stringify(config),
     );

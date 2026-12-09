@@ -51,25 +51,6 @@ function siblingPosition(lower?: number, upper?: number): number {
   return position;
 }
 
-// Attachment storage arrives separately. Do not persist a reference that this
-// workspace cannot resolve, or a temporary Blob URL as page content.
-export function assertNoLocalAssets(doc?: Doc, cover?: string): void {
-  const check = (value: unknown) => {
-    if (typeof value === "string" && /^(?:folio-asset|blob):/i.test(value.trim()))
-      throw new PageInputError("Web の添付は未対応です。入力を保持しています。");
-  };
-  check(cover);
-  const pending = doc ? [doc] : [];
-  while (pending.length) {
-    const node = pending.pop()!;
-    for (const value of Object.values(node.attrs ?? {})) check(value);
-    for (const mark of node.marks ?? []) {
-      for (const value of Object.values(mark.attrs ?? {})) check(value);
-    }
-    for (const child of node.content ?? []) pending.push(child);
-  }
-}
-
 export function editedPage(page: Page | undefined, revision: number, patch: PagePatch): Page {
   assertLive(page);
   return editedMetadata(page, revision, patch);
@@ -79,7 +60,6 @@ export function editedMetadata(page: Page, revision: number, patch: PagePatch): 
   assertRevision(page, revision);
   if (patch.database !== undefined) throw new PageInputError("DB の列・設定は専用の保存経路から変更してください。");
   const defined = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
-  assertNoLocalAssets(patch.doc, patch.cover);
   return { ...page, ...defined, revision: nextRevision(page), updatedAt: Date.now() };
 }
 
@@ -122,7 +102,6 @@ export class PageTree {
 
   create(parentId: string | null, title?: string, doc?: Doc): Page {
     if (parentId !== null) assertLive(this.byId.get(parentId));
-    assertNoLocalAssets(doc);
     const siblings = this.siblings(parentId);
     return newPage(parentId, siblingPosition(Math.max(0, siblings.at(-1)?.position ?? 0)), title, doc);
   }

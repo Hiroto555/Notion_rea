@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 const STORAGE_KEY = "folio.writing-goals.v1";
 
 export const WRITING_GOAL_PRESETS = [500, 1000, 2000, 3000, 5000] as const;
@@ -28,9 +29,9 @@ export function computeWritingGoalProgress(
 }
 
 export function loadWritingGoals(): Record<string, number> {
-  if (typeof window === "undefined" || !window.localStorage) return {};
+  if (!rendererUiStorage()) return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
@@ -47,9 +48,9 @@ export function loadWritingGoals(): Record<string, number> {
 }
 
 export function saveWritingGoals(goals: Readonly<Record<string, number>>): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (!rendererUiStorage()) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(goals));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(goals));
   } catch {
     // ignore storage quota errors
   }

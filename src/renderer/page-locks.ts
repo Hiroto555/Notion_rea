@@ -1,9 +1,10 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 const STORAGE_KEY = "folio.page-locks.v1";
 
 export function loadLockedPageIds(): Set<string> {
-  if (typeof localStorage === "undefined") return new Set();
+  if (!rendererUiStorage()) return new Set();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -14,9 +15,9 @@ export function loadLockedPageIds(): Set<string> {
 }
 
 export function saveLockedPageIds(ids: ReadonlySet<string>): void {
-  if (typeof localStorage === "undefined") return;
+  if (!rendererUiStorage()) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([...ids]));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify([...ids]));
   } catch {
     // Ignore storage quota errors
   }

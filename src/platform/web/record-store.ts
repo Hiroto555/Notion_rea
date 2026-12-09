@@ -9,6 +9,7 @@ import type {
   DatabaseSettings, FilterValue, Page, PagePatch, RecordProjection, Version,
 } from "../../shared/types";
 import { idbRequest, memberOwnerIndex, type StoreName } from "./indexeddb";
+import { AssetInputError, recordAttachmentUrls, requireAssetReferences } from "./attachments";
 import {
   assertOrdinary, assertPage, assertRevision, editedMetadata, newPage, nextRevision, PageInputError, PageTree,
 } from "./ordinary-pages";
@@ -35,7 +36,8 @@ export type DatabaseState = { page: Page; registration: Registration; rows: Row[
 
 export function refuse(message: string): never { throw new PageInputError(message); }
 
-export function putPage(tx: IDBTransaction, page: Page, insert = false) {
+export async function putPage(tx: IDBTransaction, page: Page, insert = false) {
+  await requireAssetReferences(tx, page);
   const store = tx.objectStore("pages");
   return idbRequest(insert ? store.add(page) : store.put(page));
 }
@@ -155,7 +157,16 @@ export class WebRecords {
     return new PageTree(pages.filter((page) => !records.has(page.id)).sort((a, b) => a.position - b.position));
   }
 
-  putMember(member: Member, insert = false) {
+  async putMember(member: Member, settings: DatabaseSettings, insert = false) {
+    await this.checkMemberAssets(settings, member.values);
+    return this.writeMember(member, insert);
+  }
+
+  private async checkMemberAssets(settings: DatabaseSettings, values: Values) {
+    await requireAssetReferences(this.tx, null, recordAttachmentUrls(settings, values));
+  }
+
+  private writeMember(member: Member, insert: boolean) {
     const store = this.tx.objectStore("members");
     return idbRequest(insert ? store.add(member) : store.put(member));
   }
@@ -214,12 +225,14 @@ export class WebRecords {
       if (!row || row.page.deletedAt !== null) refuse("同じデータベース内の削除されていない親を選んでください。");
       assertRevision(row.page, parent.revision);
     }
-    const values = mergeValues(state.snapshot.database.settings, {}, input);
+    const settings = state.snapshot.database.settings;
+    const values = mergeValues(settings, {}, input);
+    await this.checkEditedMemberAssets(settings, values);
     const position = this.nextPosition(state.rows);
     const page = newPage(null, position, title);
     const member = { pageId: page.id, databasePageId, parentRecordId: parent?.pageId ?? null, position, values };
     const record = projection(page, member);
-    await Promise.all([putPage(this.tx, page, true), this.putMember(member, true)]);
+    await Promise.all([putPage(this.tx, page, true), this.writeMember(member, true)]);
     const database = { ...state.snapshot.database, records: [...state.snapshot.database.records, record] };
     return { page, record, database };
   }
@@ -228,6 +241,14 @@ export class WebRecords {
     const position = rows.reduce((max, { member }) => Math.max(max, member.position), -1) + 1;
     if (!Number.isSafeInteger(position)) refuse("レコードの並び順を更新できません。");
     return position;
+  }
+
+  private async checkEditedMemberAssets(settings: DatabaseSettings, values: Values) {
+    try { await this.checkMemberAssets(settings, values); }
+    catch (error) {
+      if (error instanceof AssetInputError) refuse(error.message);
+      throw error;
+    }
   }
 
   async updateDatabase(id: string, revision: number, patch: PagePatch, settings?: DatabaseSettings) {
@@ -254,11 +275,12 @@ export class WebRecords {
     const { page, member, data } = await this.row(id, owner);
     const next = editedMetadata(page, revision, patch);
     const updated = changes === undefined ? member : { ...member, values: mergeValues(data, member.values, changes) };
+    if (changes !== undefined) await this.checkEditedMemberAssets(data, updated.values);
     const record = projection(next, updated);
     if (version || changes !== undefined || patch.title !== undefined || patch.doc !== undefined)
       await writeVersion(this.tx, page, { member });
     await putPage(this.tx, next);
-    if (changes !== undefined) await this.putMember(updated);
+    if (changes !== undefined) await this.writeMember(updated, false);
     return { page: next, record };
   }
 
@@ -275,12 +297,12 @@ export class WebRecords {
     } catch (error) { refuse((error as Error).message); }
     const page = editedMetadata(row.page, revision, {});
     const member = { ...row.member, parentRecordId };
-    await Promise.all([putPage(this.tx, page), this.putMember(member)]);
+    await Promise.all([putPage(this.tx, page), this.putMember(member, state.snapshot.database.settings)]);
     return projection(page, member);
   }
 
   async recordLifecycle(kind: "trash" | "restore" | "duplicate", id: string, revision: number, owner?: string) {
-    const { page, member } = await this.row(id, owner, false);
+    const { page, member, data } = await this.row(id, owner, false);
     const state = await this.state(member.databasePageId);
     assertRevision(page, revision);
     if ((kind === "restore") !== (page.deletedAt !== null)) refuse("レコードの削除状態が変わりました。");
@@ -299,12 +321,12 @@ export class WebRecords {
     const parentRecordId = state.rows.some((row) => row.page.id === member.parentRecordId && row.page.deletedAt === null)
       ? member.parentRecordId : null;
     const copy = { ...member, pageId: next.id, parentRecordId, position };
-    await Promise.all([putPage(this.tx, next, true), this.putMember(copy, true)]);
+    await Promise.all([putPage(this.tx, next, true), this.putMember(copy, data, true)]);
     return { page: next, record: projection(next, copy) };
   }
 
   async ownerLifecycle(kind: "trash" | "restore" | "duplicate", id: string, revision: number) {
-    const { page, registration, rows } = await this.state(id, false);
+    const { page, registration, rows, snapshot } = await this.state(id, false);
     assertRevision(page, revision);
     if ((kind === "restore") !== (page.deletedAt !== null)) refuse("データベースの削除状態が変わりました。");
     const tree = await this.pageTree();
@@ -326,7 +348,7 @@ export class WebRecords {
           return [putPage(this.tx, { ...original, id: pageId, doc: rewriteCopiedPageLinks(original.doc, ids),
             revision: 0, createdAt: now, updatedAt: now }, true),
             this.putMember({ ...member, pageId, databasePageId: next.id,
-              parentRecordId: ids.get(member.parentRecordId ?? "") ?? null }, true)];
+              parentRecordId: ids.get(member.parentRecordId ?? "") ?? null }, snapshot.database.settings, true)];
         }),
       ]);
       return next;

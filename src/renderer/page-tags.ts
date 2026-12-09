@@ -1,3 +1,4 @@
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
 const STORAGE_KEY = "folio.page-tags.v1";
 
 const TAG_PALETTE = [
@@ -70,9 +71,9 @@ export function countTagUsage(
 }
 
 export function loadPageTags(): Record<string, string[]> {
-  if (typeof window === "undefined" || !window.localStorage) return {};
+  if (!rendererUiStorage()) return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
@@ -93,9 +94,9 @@ export function loadPageTags(): Record<string, string[]> {
 }
 
 export function savePageTags(allTags: Readonly<Record<string, string[]>>): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
+  if (!rendererUiStorage()) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(allTags));
+    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(allTags));
   } catch {
     // ignore storage quota errors
   }

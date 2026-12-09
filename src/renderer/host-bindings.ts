@@ -4,6 +4,7 @@ import type { CrashRecoveryRead } from "../shared/crash-recovery";
 import type { StartupStatus } from "../shared/startup-status";
 import type { Page, Request } from "../shared/types";
 import type { RecoveryCheckpoint, RecoveryWriteRequest } from "./recovery-checkpoint";
+import type { WebFiles } from "../platform/web/file-io";
 
 export type RequestTransport<Input = Request> = <T>(request: Input) => Promise<T>;
 
@@ -23,8 +24,8 @@ export type RecoveryCopyInput = Omit<Extract<Request, { type: "recovery:copy" }>
 export interface HostServices {
   // Compatibility lane for callers not yet using a purpose API.
   readonly compatibility: { request: RequestTransport };
-  // Desktop-era file result shapes are retained until the Web file ports land.
   readonly files: { request: RequestTransport<FileRequest> };
+  readonly webFiles?: WebFiles & { readonly previousWorkspace: string | undefined; hasUnsavedUi(): boolean };
   readonly recovery: {
     read(): Promise<CrashRecoveryRead>;
     write(request: RecoveryWriteRequest): Promise<unknown>;

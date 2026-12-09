@@ -54,3 +54,5 @@ jobs:
         run: node scripts/check-local-assets.mjs
       - name: Verify headless rescue entry
         run: node dist/raw-rescue.cjs --help
+      - name: Build and verify static Web assets
+        run: npm run build:web

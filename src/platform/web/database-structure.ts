@@ -8,7 +8,7 @@ import { planPropertyChange } from "../../shared/property-plan";
 import { canonicalOperation, operationFingerprint } from "../../shared/save-contract";
 import { databaseDataSchema, databaseSettingsSchema, isDocument, type Page } from "../../shared/types";
 import { idbRequest, type StoreName } from "./indexeddb";
-import { assertNoLocalAssets, assertPage, assertRevision, newPage, nextRevision, PageInputError } from "./ordinary-pages";
+import { assertPage, assertRevision, newPage, nextRevision, PageInputError } from "./ordinary-pages";
 import {
   databaseStores, databaseWriteStores, preservedValues, projection, putPage, refuse, WebRecords, writeVersion, type Member, type WebVersion,
 } from "./record-store";
@@ -152,7 +152,7 @@ export function structuralHandlers(run: Run, withReceipt: WithReceipt) {
           for (const [index, row] of rows.entries()) {
             const old = source.rows[index];
             await writeVersion(tx, old.page, { member: old.member, force: true });
-            await Promise.all([putPage(tx, row.page), repository.putMember(row.member)]);
+            await Promise.all([putPage(tx, row.page), repository.putMember(row.member, settings)]);
           }
         }
         await writeVersion(tx, source.page, { force: true });
@@ -201,7 +201,7 @@ export function structuralHandlers(run: Run, withReceipt: WithReceipt) {
           idbRequest(versions.put({ ...version, legacy: true }))));
         await Promise.all([
           putPage(tx, page), repository.putRegistration({ pageId: page.id, legacyIds }, true),
-          ...entries.flatMap(({ page, member }) => [putPage(tx, page, true), repository.putMember(member, true)]),
+          ...entries.flatMap(({ page, member }) => [putPage(tx, page, true), repository.putMember(member, settings, true)]),
         ]);
         return { ...migrationResult(op, hash, "applied"), page, records: entries.length,
           database: { revision: page.revision, settings, records: entries.map(({ record }) => record) } };
@@ -219,7 +219,6 @@ export async function restoreDatabaseVersion(tx: IDBTransaction, id: string, ver
   if (!parsed.success) refuse("完全な DB 履歴がありません。");
   const { rows: legacyRows, ...settings } = parsed.data;
   if (legacyRows.length && !version.legacy) refuse("旧レコードの対応を確認できません。");
-  assertNoLocalAssets(version.doc);
   const now = Date.now();
   const changed: { page: Page; member: Member; old?: (typeof rows)[number] }[] = [];
   const rowById = new Map(rows.map((row) => [row.page.id, row]));
@@ -254,7 +253,7 @@ export async function restoreDatabaseVersion(tx: IDBTransaction, id: string, ver
   await writeVersion(tx, page, { force: true });
   for (const entry of changed) {
     if (entry.old) await writeVersion(tx, entry.old.page, { member: entry.old.member, force: true });
-    await Promise.all([putPage(tx, entry.page, !entry.old), repository.putMember(entry.member, !entry.old)]);
+    await Promise.all([putPage(tx, entry.page, !entry.old), repository.putMember(entry.member, settings, !entry.old)]);
   }
   const next = { ...page, title: version.title, doc: version.doc, database: { ...settings, rows: [] },
     revision: nextRevision(page), updatedAt: now };

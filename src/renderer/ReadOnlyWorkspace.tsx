@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { StartupStatus } from "../shared/startup-status";
 import type { ReadOnlyAppApi } from "../shared/app-api";
+import type { HostServices } from "./host-bindings";
 import type { Page } from "../shared/types";
 import { textOf } from "../shared/types";
 import { fileExportNotice, rawSalvageNotice } from "./capability-notice";
@@ -8,9 +9,11 @@ import { fileExportNotice, rawSalvageNotice } from "./capability-notice";
 export function ReadOnlyWorkspace({
   status,
   api,
+  webFiles,
 }: {
   status: StartupStatus;
   api: ReadOnlyAppApi;
+  webFiles?: HostServices["webFiles"];
 }) {
   const [pages, setPages] = useState<Page[]>([]);
   const [selected, setSelected] = useState<Page>();
@@ -41,6 +44,7 @@ export function ReadOnlyWorkspace({
   // the existing error surface untouched.
   useEffect(() => {
     let active = true;
+    if (webFiles) return;
     api.capabilities
       .read()
       .then((value) => {
@@ -52,7 +56,7 @@ export function ReadOnlyWorkspace({
     return () => {
       active = false;
     };
-  }, [api]);
+  }, [api, webFiles]);
   const filtered = pages.filter(
     (page) =>
       !page.deletedAt &&
@@ -66,6 +70,11 @@ export function ReadOnlyWorkspace({
     setMessage("");
     try {
       const source = await api.original.readOriginal(selected.id);
+      if (webFiles) {
+        await webFiles.exportDocument({ name: selected.title || "page-source", content: source, format: "json" });
+        setMessage("ダウンロードを開始しました");
+        return;
+      }
       const path = await api.original.exportOriginal({
         name: selected.title || "page-source",
         content: source,
@@ -82,6 +91,11 @@ export function ReadOnlyWorkspace({
     setBusy(true);
     setMessage("");
     try {
+      if (webFiles) {
+        await webFiles.exportWorkspaceMarkdown();
+        setMessage("ダウンロードを開始しました");
+        return;
+      }
       const path = await api.original.exportWorkspaceMarkdown();
       if (path) setMessage("書き出し先 " + path);
     } catch (error) {
@@ -93,6 +107,11 @@ export function ReadOnlyWorkspace({
     setBusy(true);
     setMessage("");
     try {
+      if (webFiles) {
+        await webFiles.downloadBackup();
+        setMessage("ダウンロードを開始しました");
+        return;
+      }
       const result = await api.recovery.salvageRaw();
       if (result) setMessage("救出先 " + result.directory);
     } catch (error) {
@@ -107,10 +126,10 @@ export function ReadOnlyWorkspace({
         <h1>Folio · 読み取り専用</h1>
         <p>{status.message}</p>
         <button disabled={busy} onClick={() => void salvage()}>
-          DB・添付・復旧記録を救出
+          {webFiles ? "Web バックアップをダウンロード" : "DB・添付・復旧記録を救出"}
         </button>
         <button disabled={busy} onClick={() => void exportWorkspace()}>Markdown一括書き出し</button>
-        <p className="subtle">{rawSalvageNotice()}</p>
+        {!webFiles && <p className="subtle">{rawSalvageNotice()}</p>}
       </header>
       <label>
         ページを検索

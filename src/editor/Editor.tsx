@@ -4,6 +4,7 @@ import { attachmentNode } from "./external-attachments";
 import type { AttachedFile } from "../shared/assets";
 import { projectSharedDocument } from "./shared-projection";
 import {sharedImage,type SharedImageResolver} from "./shared-image";
+import { webImage, type WebImageResolver } from "./web-image";
 import { RichBlockControls } from "./RichBlockControls";
 import "./rich-blocks.css";
 import "./editor-chrome.css";
@@ -428,10 +429,12 @@ export function Editor({
   onError,
   editable = true,
   shared,
+  resolveWebImage,
 }: {
   documentId: string;
   editable?: boolean;
   shared?:{revision:string;onUndo:()=>void;onRedo:()=>void;isComposing?:()=>boolean;resolveImage?:SharedImageResolver};
+  resolveWebImage?: WebImageResolver;
   doc: Doc;
   onChange: (d: Doc) => void;
   onReady: (e: TiptapEditor) => void;
@@ -554,8 +557,10 @@ export function Editor({
     slashRef.current = null;
     setSlash(null);
   }
+  const image = shared?.resolveImage ? sharedImage(shared.resolveImage) : resolveWebImage && webImage(resolveWebImage);
+  const baseExtensions = extensions({ sharedHistory: !!shared, highlightedCodeBlock: HighlightedCodeBlock });
   const editor = useEditor({
-    extensions: [...(shared?.resolveImage?[...extensions({sharedHistory:true, highlightedCodeBlock: HighlightedCodeBlock}).filter(extension=>extension.name!=="image"),sharedImage(shared.resolveImage)]:extensions({sharedHistory:!!shared, highlightedCodeBlock: HighlightedCodeBlock})), RichStructureGuard.configure({onRejected: () => onError("この操作では表の形を保てません。内容を保持しています。")})],
+    extensions: [...(image ? [...baseExtensions.filter((extension) => extension.name !== "image"), image] : baseExtensions), RichStructureGuard.configure({onRejected: () => onError("この操作では表の形を保てません。内容を保持しています。")})],
     content: doc,
     editable,
     enableContentCheck: true,

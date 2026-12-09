@@ -9,6 +9,7 @@ import { commitPropertyOperation, previewPropertyOperation } from "../src/persis
 import { Store } from "../src/persistence/store";
 import { databaseReceiptIndex, idbRequest, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/indexeddb";
 import { openWebPageWorkspace } from "../src/platform/web/page-workspace";
+import { encodeWebBackup, decodeWebBackup } from "../src/platform/web/workspace-backup";
 import { prepareDatabaseCreation, type DatabaseOperation, type DatabaseOperationResult, type DatabaseReadSnapshot } from "../src/shared/database-operation";
 import { prepareLegacyMigration, type LegacyMigrationPreview, type LegacyMigrationResult } from "../src/shared/legacy-migration-operation";
 import { preparePropertyOperation, type PropertyOperationResult, type PropertyPreviewResult } from "../src/shared/property-operation";
@@ -306,6 +307,10 @@ it("matches record-migration's history-only identities and preserves newer recor
     return normalized({ ...database, records: [...database.records].sort((a, b) => a.title.localeCompare(b.title)) });
   }
   expect(await exercise(f.web.request, webSource)).toEqual(await exercise(f.desktop, desktopSource));
+  const snapshot = await f.web.captureBackup();
+  const restored = await decodeWebBackup(await encodeWebBackup(snapshot));
+  expect(restored.rows.structureArchives).toEqual(JSON.parse(JSON.stringify(snapshot.rows.structureArchives)));
+  expect(restored.rows.structureArchives).toHaveLength(1);
 });
 
 it("retains stable attachment values and aborts both halves of a reparent or saving transaction", async () => {
@@ -317,7 +322,7 @@ it("retains stable attachment values and aborts both halves of a reparent or sav
   const property = preparePropertyOperation(preview.command!);
   const added = await request<PropertyOperationResult>({ type: "property:commit", operation: property });
   expect(added.status, added.message).toBe("applied");
-  const url = "folio-asset://01234567-89ab-cdef-0123-456789abcdef";
+  const { url } = await f.web.addAsset(new File(["attachment"], "fixture.txt", { type: "text/plain" }));
   const parent = await request<RecordProjection>({ type: "record:create", databasePageId: owner.id, title: "Parent", values: {} });
   const child = await request<RecordProjection>({ type: "record:create", databasePageId: owner.id, title: "Attached", values: { asset: url } });
   const before = await read(request, owner.id);
@@ -362,5 +367,6 @@ it("retains stable attachment values and aborts both halves of a reparent or sav
   const loaded = await reopened.request<Snapshot>({ type: "load" });
   expect(loaded.recordDatabaseIds).toEqual([owner.id]);
   expect(loaded.records?.find((record) => record.pageId === child.pageId)?.values).toEqual({ asset: url });
+  await expect(reopened.resolveAsset(url).then(({ blob }) => blob.text())).resolves.toBe("attachment");
   await expect(reopened.request({ type: "attachmentInfo", url })).rejects.toMatchObject({ code: "UNSUPPORTED_WEB_REQUEST" });
 });
