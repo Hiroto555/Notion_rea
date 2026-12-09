@@ -11,6 +11,7 @@ import { idbRequest, transact, WORKSPACE_DB_VERSION } from "../src/platform/web/
 import { openWebPageWorkspace } from "../src/platform/web/page-workspace";
 import { decodeWebBackup, encodeWebBackup, restoreWebBackup } from "../src/platform/web/workspace-backup";
 import { createWebHost } from "../src/renderer/web-host";
+import { isWebDocumentLink } from "../src/renderer/web-browser-files";
 import { assertImportedImages } from "../src/document-io/rich-html-guard";
 import { preparePropertyOperation, type PropertyPreviewResult } from "../src/shared/property-operation";
 
@@ -191,6 +192,8 @@ describe("Web file ports (no DOM)", () => {
     expect(f.port.print).toHaveBeenCalledWith("<article>sanitized</article>");
     expect(() => f.files.openExternal("javascript:alert(1)")).toThrow();
     expect(() => f.files.openExternal("mailto:test@example.com")).toThrow();
+    expect(isWebDocumentLink("mailto:test@example.com")).toBe(true);
+    expect(isWebDocumentLink("javascript:alert(1)")).toBe(false);
     f.files.openExternal("https://example.com");
     expect(f.port.openExternal).toHaveBeenCalledWith("https://example.com");
   });

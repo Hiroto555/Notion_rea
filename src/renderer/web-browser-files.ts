@@ -9,6 +9,10 @@ const allowed = new Set([
 ]);
 const drop = new Set(["script", "style", "iframe", "object", "embed", "template", "link", "meta", "svg", "math"]);
 
+export function isWebDocumentLink(href: string) {
+  return /^(https?:\/\/|mailto:)/i.test(href);
+}
+
 export async function renderWebHtml(content: string, resolve: Parameters<BrowserFilePort["renderHtml"]>[1]) {
   const source = document.createElement("template");
   source.innerHTML = content;
@@ -49,7 +53,7 @@ export async function renderWebHtml(content: string, resolve: Parameters<Browser
         if (isAttachmentReference(href)) {
           el.setAttribute("href", await dataUrl(href, false));
           el.setAttribute("download", "");
-        } else if (/^https?:\/\//i.test(href)) {
+        } else if (isWebDocumentLink(href)) {
           el.setAttribute("href", href);
           el.setAttribute("rel", "noopener noreferrer");
         }
