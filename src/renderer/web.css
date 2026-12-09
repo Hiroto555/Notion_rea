@@ -15,3 +15,26 @@
   color: CanvasText;
   border: 1px solid;
 }
+
+.web-pwa-status:not(:empty) {
+  position: fixed;
+  z-index: 1000;
+  inset: auto 1rem 1rem auto;
+  max-width: min(26rem, calc(100% - 2rem));
+  padding: .75rem;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid;
+}
+
+.web-pwa-status summary {
+  cursor: pointer;
+}
+
+.web-pwa-status p {
+  margin: .5rem 0 0;
+}
+
+.web-pwa-status:not(:empty) + .web-status {
+  inset: 1rem 1rem auto auto;
+}
