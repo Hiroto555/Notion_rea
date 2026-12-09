@@ -10,6 +10,7 @@ import { emptyCrashRecoverySnapshot, type CrashRecoveryRead } from "../src/share
 import { preparePageCreation, preparePageDuplication, type PageOperationResult } from "../src/shared/page-operation";
 import { operationFingerprint, type SaveOperation, type SaveResult } from "../src/shared/save-contract";
 import { emptyDatabase } from "../src/shared/types";
+import { prepareLegacyMigration, type LegacyMigrationPreview } from "../src/shared/legacy-migration-operation";
 import type { Doc, Page, Request, Snapshot, Version } from "../src/shared/types";
 import type { SearchResultPage } from "../src/shared/search-snippet";
 import { legacyVersionRow } from "./fixtures/database-parity";
@@ -169,6 +170,25 @@ describe("IndexedDB workspace lifecycle", () => {
       await upgraded.request({ type: "restore", id: legacy.id, revision: 3 });
       expect((await load(upgraded.request)).pages[0]).toEqual({ ...legacy, revision: 4 });
     } finally { await upgraded.close(); }
+  });
+
+  it("clears trash after migrating an inline DB that had no row identities", async () => {
+    const f = fixture();
+    const legacy: Page = {
+      id: "empty-db", title: "Empty", doc: doc("body"), kind: "database", database: emptyDatabase(),
+      parentId: null, position: 1, revision: 0, deletedAt: null, favorite: false,
+      cover: "", icon: "▦", createdAt: 0, updatedAt: 0,
+    };
+    (await oldDatabase(f.indexedDB, legacy)).close();
+    const web = await f.open();
+    try {
+      const preview = await web.request<LegacyMigrationPreview>({ type: "migration:preview", databasePageId: legacy.id });
+      const operation = prepareLegacyMigration(preview);
+      await expect(web.request({ type: "migration:commit", operation })).resolves.toMatchObject({ status: "applied" });
+      await web.request({ type: "trash", id: legacy.id, revision: 1 });
+      expect(await web.request({ type: "purgeTrash" })).toEqual([legacy.id]);
+      expect((await load(web.request)).pages).toEqual([]);
+    } finally { await web.close(); }
   });
 
   it("copies a nested legacy DB through an idempotent page duplication", async () => {

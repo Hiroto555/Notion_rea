@@ -43,7 +43,7 @@ export async function purgeWebTrash(tx: IDBTransaction, pages: Page[], id?: stri
   for (const owner of affectedOwners) {
     const { registration, rows } = await repo.state(owner, false);
     if (targets.has(owner)) {
-      if (registration.legacyIds) refuse("旧 DB の ID 対応を保持するため完全削除できません。");
+      if (registration.legacyIds?.length) refuse("旧 DB の ID 対応を保持するため完全削除できません。");
       await idbRequest(tx.objectStore("databases").delete(owner));
       continue;
     }
