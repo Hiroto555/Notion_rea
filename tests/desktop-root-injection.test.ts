@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -52,8 +52,21 @@ const folioAccesses = (file: ts.SourceFile): ts.PropertyAccessExpression[] =>
       node.getText(file) === "window.folio",
   );
 
+it("keeps preload and observation discovery in the desktop entry and its observation adapter", () => {
+  const renderer = "src/renderer";
+  const sourceFiles = readdirSync(resolve(root, renderer), { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.tsx?$/.test(file));
+  for (const file of sourceFiles) {
+    if (file === "main.tsx" || file === "checkpoint-observation.ts") continue;
+    const source = read(resolve(renderer, file));
+    expect(source, file).not.toMatch(/(?:window|globalThis)\s*(?:\.\s*folio\b|\[\s*["']folio["']\s*\])/);
+    expect(source, file).not.toMatch(/\bfolioCheckpointObservation(?:Config)?\b/);
+  }
+});
+
 const mainFile = parse("src/renderer/main.tsx");
 const startupFile = parse("src/renderer/StartupApp.tsx");
+const hostFile = parse("src/renderer/host-bindings.ts");
 const appFile = parse("src/renderer/App.tsx");
 const readOnlyFile = parse("src/renderer/ReadOnlyWorkspace.tsx");
 
@@ -62,8 +75,9 @@ describe("main.tsx: bindings are built once, outside React", () => {
     const factoryCalls = calls(mainFile, "createDesktopRootBindings");
     expect(factoryCalls).toHaveLength(1);
     const factory = factoryCalls[0];
-    expect(factory.arguments).toHaveLength(1);
+    expect(factory.arguments).toHaveLength(2);
     expect(factory.arguments[0].getText(mainFile)).toBe("window.folio");
+    expect(factory.arguments[1].getText(mainFile)).toBe("beginCheckpointObservation");
     // Module scope: walking ancestors reaches the SourceFile without a
     // function, JSX or render boundary.
     let node: ts.Node | undefined = factory;
@@ -84,42 +98,43 @@ describe("main.tsx: bindings are built once, outside React", () => {
     expect(read("src/renderer/main.tsx")).toContain("React.StrictMode");
   });
 
-  it("passes the bindings as the required desktop prop to StartupApp", () => {
-    const attrs = jsxAttr(mainFile, "StartupApp", "desktop");
+  it("passes the bindings as the required host prop to StartupApp", () => {
+    const attrs = jsxAttr(mainFile, "StartupApp", "host");
     expect(attrs).toHaveLength(1);
-    expect(attrText(mainFile, attrs[0])).toBe("desktop");
+    expect(attrText(mainFile, attrs[0])).toBe("host");
   });
 });
 
 describe("StartupApp.tsx: startup status and fan-out through injected bindings", () => {
   it("reads the startup status through readOnly.workspace.startupStatus() with no window access", () => {
     const statusCalls = calls(
-      startupFile,
-      "desktop.readOnly.workspace.startupStatus",
+      hostFile,
+      "host.readOnly.workspace.startupStatus",
     );
     expect(statusCalls).toHaveLength(1);
     expect(statusCalls[0].arguments).toHaveLength(0);
     expect(folioAccesses(startupFile)).toHaveLength(0);
-    expect(startupFile.getText()).toContain("DesktopRootBindings");
+    expect(calls(startupFile, "resolveStartupRoute")).toHaveLength(1);
+    expect(startupFile.getText()).toContain("host: RootBindings");
   });
 
   it("passes only the read-only API to the read-only branch", () => {
     const apis = jsxAttr(startupFile, "ReadOnlyWorkspace", "api");
     expect(apis).toHaveLength(1);
-    expect(attrText(startupFile, apis[0])).toBe("desktop.readOnly");
+    expect(attrText(startupFile, apis[0])).toBe("route.api");
     const statuses = jsxAttr(startupFile, "ReadOnlyWorkspace", "status");
-    expect(attrText(startupFile, statuses[0])).toBe("status");
+    expect(attrText(startupFile, statuses[0])).toBe("route.status");
   });
 
-  it("passes the writable API and separate compat prop to the writable App", () => {
+  it("passes the writable API and separate host services to the writable App", () => {
     const apis = jsxAttr(startupFile, "App", "api");
     expect(apis).toHaveLength(1);
-    expect(attrText(startupFile, apis[0])).toBe("desktop.writable");
-    const compats = jsxAttr(startupFile, "App", "desktopCompatibility");
-    expect(compats).toHaveLength(1);
-    expect(attrText(startupFile, compats[0])).toBe("desktop.compatibility");
+    expect(attrText(startupFile, apis[0])).toBe("route.api");
+    const hosts = jsxAttr(startupFile, "App", "host");
+    expect(hosts).toHaveLength(1);
+    expect(attrText(startupFile, hosts[0])).toBe("host");
     const syncs = jsxAttr(startupFile, "App", "syncMessage");
-    expect(attrText(startupFile, syncs[0])).toBe("status.syncMessage");
+    expect(attrText(startupFile, syncs[0])).toBe("route.status.syncMessage");
   });
 });
 
@@ -134,7 +149,7 @@ describe("App.tsx: compat closure, root-owned loads and C04 continuity", () => {
         ts.isVariableDeclaration(node) &&
         node.name.getText(appFile) === "api" &&
         !!node.initializer &&
-        node.initializer.getText(appFile) === "desktopCompatibility.request",
+        node.initializer.getText(appFile) === "host.compatibility.request",
     );
     expect(declarations).toHaveLength(1);
     // The compat closure is the function's first statement so every C04 ref
@@ -150,15 +165,14 @@ describe("App.tsx: compat closure, root-owned loads and C04 continuity", () => {
     expect(appFunction!.body && ts.isBlock(appFunction!.body)).toBe(true);
     const firstStatement = (appFunction!.body as ts.Block).statements[0];
     expect(firstStatement.getText(appFile)).toContain(
-      "desktopCompatibility.request",
+      "host.compatibility.request",
     );
   });
 
   it("takes required props with no default-object fallback", () => {
     const source = read("src/renderer/App.tsx");
     expect(source).toContain("api: appApi");
-    expect(source).toContain("desktopCompatibility");
-    expect(source).toContain("desktopCompatibility: DesktopCompatibility");
+    expect(source).toContain("host: HostServices");
     expect(source).toContain("api: AppApi");
     expect(source).not.toMatch(/\}\s*=\s*\{\}\)\s*\{/);
   });
@@ -201,15 +215,10 @@ describe("App.tsx: compat closure, root-owned loads and C04 continuity", () => {
     );
   });
 
-  it("keeps the only window.folio touch as the read-only environment guard", () => {
-    const accesses = folioAccesses(appFile);
-    expect(accesses).toHaveLength(1);
-    const guard = accesses[0].parent;
-    expect(guard && ts.isPrefixUnaryExpression(guard)).toBe(true);
-    expect(
-      (guard as ts.PrefixUnaryExpression).operator ===
-        ts.SyntaxKind.ExclamationToken,
-    ).toBe(true);
+  it("loads recovery through the host without discovering a preload", () => {
+    expect(folioAccesses(appFile)).toHaveLength(0);
+    expect(calls(appFile, "recovery.read")).toHaveLength(1);
+    expect(appFile.getText()).not.toContain('from "./desktop-api"');
   });
 
   it("keeps the backup-hold entry → after-await guard → send ordering intact", () => {
@@ -217,16 +226,16 @@ describe("App.tsx: compat closure, root-owned loads and C04 continuity", () => {
     for (const marker of [
       "createBackupWriteHold()",
       "createBackupWriteEntry(hold, deps)",
-      "send: api",
+      "send: fileRequest",
       "deps.prepare = prepareWorkspaceBackup",
       "deps.prepareFailure = latchedRecoveryError",
       "latchedRecoveryError()",
       "backupHold={backupWriteHold}",
       "backupCloseReleaseAllowed(backupWriteHold)",
-      'api({type: "workspaceBackup:release"})',
+      'fileRequest({type: "workspaceBackup:release"})',
     ])
       expect(source).toContain(marker);
-    const compatIndex = source.indexOf("desktopCompatibility.request");
+    const compatIndex = source.indexOf("host.files.request");
     const holdIndex = source.indexOf("createBackupWriteHold()");
     const entryIndex = source.indexOf("createBackupWriteEntry(hold, deps)");
     expect(compatIndex).toBeGreaterThanOrEqual(0);
@@ -238,7 +247,7 @@ describe("App.tsx: compat closure, root-owned loads and C04 continuity", () => {
     const guardIndex = source.indexOf(
       "backupCloseReleaseAllowed(backupWriteHold)",
     );
-    const releaseIndex = source.indexOf('api({type: "workspaceBackup:release"})');
+    const releaseIndex = source.indexOf('fileRequest({type: "workspaceBackup:release"})');
     expect(guardIndex).toBeGreaterThanOrEqual(0);
     expect(releaseIndex).toBeGreaterThan(guardIndex);
   });

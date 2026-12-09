@@ -2,26 +2,23 @@ import { ErrorBoundary, RenderingRecovery } from "./ErrorBoundary";
 import { useEffect, useState } from "react";
 import { App } from "./App";
 import { ReadOnlyWorkspace } from "./ReadOnlyWorkspace";
-import type { StartupStatus } from "../shared/startup-status";
-import type { DesktopRootBindings } from "./desktop-api";
+import { resolveStartupRoute, type RootBindings } from "./host-bindings";
 
-export function StartupApp({ desktop }: { desktop: DesktopRootBindings }) {
-  const backup = () => desktop.compatibility.request<string | null>({type: "backup"});
-  const salvage = async () => (await desktop.readOnly.recovery.salvageRaw())?.directory ?? null;
-  return <ErrorBoundary backup={backup} salvage={salvage}><StartupContent desktop={desktop} backup={backup} salvage={salvage} /></ErrorBoundary>;
+export function StartupApp({ host }: { host: RootBindings }) {
+  const backup = () => host.files.request<string | null>({type: "backup"});
+  return <ErrorBoundary backup={backup} salvage={host.salvageOnStartup}><StartupContent host={host} backup={backup} /></ErrorBoundary>;
 }
 
-function StartupContent({desktop, backup, salvage}: {
-  desktop: DesktopRootBindings; backup: () => Promise<string | null>; salvage: () => Promise<string | null>;
+function StartupContent({host, backup}: {
+  host: RootBindings; backup: () => Promise<string | null>;
 }) {
-  const [status, setStatus] = useState<StartupStatus>();
+  const [route, setRoute] = useState<Awaited<ReturnType<typeof resolveStartupRoute>>>();
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    desktop.readOnly.workspace
-      .startupStatus()
+    resolveStartupRoute(host)
       .then((value) => {
-        if (active) setStatus(value);
+        if (active) setRoute(value);
       })
       .catch(() => {
         if (active)
@@ -30,24 +27,24 @@ function StartupContent({desktop, backup, salvage}: {
     return () => {
       active = false;
     };
-  }, [desktop]);
+  }, [host]);
   if (error)
     return (
       <main className="loading" role="alert">
         {error}
-        <RenderingRecovery backup={backup} salvage={salvage} />
+        <RenderingRecovery backup={backup} salvage={host.salvageOnStartup} />
       </main>
     );
-  if (!status)
+  if (!route)
     return <main className="loading">ワークスペースを確認しています…</main>;
-  return status.mode === "readOnly" ? (
-    <ReadOnlyWorkspace status={status} api={desktop.readOnly} />
+  return route.mode === "readOnly" ? (
+    <ReadOnlyWorkspace status={route.status} api={route.api} />
   ) : (
     <App
-      api={desktop.writable}
-      desktopCompatibility={desktop.compatibility}
-      syncMessage={status.syncMessage}
-      experimentalSharedUi={status.experimentalSharedUi}
+      api={route.api}
+      host={host}
+      syncMessage={route.status.syncMessage}
+      experimentalSharedUi={route.status.experimentalSharedUi}
     />
   );
 }

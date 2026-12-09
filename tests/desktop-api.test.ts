@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import {
-  createDesktopRootBindings,
-  type DesktopCompatibility,
-} from "../src/renderer/desktop-api";
+import { createDesktopRootBindings } from "../src/renderer/desktop-api";
+import { resolveStartupRoute, type HostServices } from "../src/renderer/host-bindings";
 import type { AppApi, ReadOnlyAppApi } from "../src/shared/app-api";
 import { createPrivateRequestPreload } from "../src/preload/private-request";
 import { createSharedRuntimeBridge } from "../src/preload/shared-runtime-queue";
+import { emptyCrashRecoverySnapshot } from "../src/shared/crash-recovery";
 import { StorageFailureError } from "../src/renderer/private-request";
 import type { StorageFailureV1 } from "../src/shared/private-storage-failure";
 import type { SharedRuntimeRequest } from "../src/shared/shared-runtime-ipc";
@@ -32,6 +31,70 @@ const rejected = (promise: Promise<unknown>): Promise<unknown> =>
     },
     (error: unknown) => error,
   );
+
+describe("renderer host boundary", () => {
+  it.each(["readOnly", "writable"] as const)("routes startup to %s using only the injected read port", async (mode) => {
+    const status = { mode, experimentalSharedUi: true };
+    const { bridge, sent, legacyCalls } = rootBridge(() => {
+      throw new Error("startup must use the injected port");
+    });
+    const bindings = createDesktopRootBindings(bridge);
+    const host = {
+      ...bindings,
+      readOnly: {
+        ...bindings.readOnly,
+        workspace: { ...bindings.readOnly.workspace, startupStatus: async () => status },
+      },
+    };
+    const route = await resolveStartupRoute(host);
+    expect(route.mode).toBe(mode);
+    expect(route.status).toBe(status);
+    expect(route.api).toBe(host[mode]);
+    expect(sent).toEqual([]);
+    expect(legacyCalls()).toBe(0);
+  });
+
+  it("uses the diagnostic lane for startup, file I/O and crash recovery and the raw lane only for maintenance and archive recovery", async () => {
+    const recovery = { status: "empty", generation: 0 };
+    const { bridge, sent, legacyCalls } = rootBridge((request) => {
+      switch (request.type) {
+        case "startup:status":
+          return okReply({ present: true, value: { mode: "writable" } });
+        case "recovery:read":
+          return okReply({ present: true, value: recovery });
+        case "attach":
+          return okReply({ present: true, value: null });
+        default:
+          return okReply({ present: false });
+      }
+    });
+    const host = createDesktopRootBindings(bridge);
+    await expect(resolveStartupRoute(host)).resolves.toMatchObject({ mode: "writable" });
+    await expect(host.files.request({ type: "attach" })).resolves.toBeNull();
+    await expect(host.recovery.read()).resolves.toEqual(recovery);
+    await host.recovery.write({ type: "recovery:write", expectedGeneration: 0, snapshot: emptyCrashRecoverySnapshot() });
+    await host.recovery.copy({ recoveryId: "checkpoint:0", input: { title: "draft", payload: {} } });
+    expect(sent.map((request) => request.type)).toEqual([
+      "startup:status", "attach", "recovery:read", "recovery:write", "recovery:copy",
+    ]);
+    expect(legacyCalls()).toBe(0);
+
+    await expect(host.maintenance!({ type: "storage:overview" })).resolves.toEqual({ type: "storage:overview" });
+    await expect(host.conflictRecovery!.list()).resolves.toEqual({ type: "recovery:list", cursor: undefined });
+    expect(legacyCalls()).toBe(2);
+    expect(sent).toHaveLength(5);
+  });
+
+  it("does not turn a malformed diagnostic into a raw resend or a startup route", async () => {
+    const { bridge, sent, legacyCalls } = rootBridge(() => ({ mode: "writable" }));
+    const host = createDesktopRootBindings(bridge);
+    await expect(resolveStartupRoute(host)).rejects.toBeInstanceOf(StorageFailureError);
+    await expect(host.recovery.read()).rejects.toBeInstanceOf(StorageFailureError);
+    await expect(host.files.request({ type: "attach" })).rejects.toBeInstanceOf(StorageFailureError);
+    expect(sent.map((request) => request.type)).toEqual(["startup:status", "recovery:read", "attach"]);
+    expect(legacyCalls()).toBe(0);
+  });
+});
 
 function unclassified(overrides: Partial<StorageFailureV1> = {}): StorageFailureV1 {
   return {
@@ -252,7 +315,7 @@ describe("createDesktopRootBindings factory shape", () => {
     const bindings = createDesktopRootBindings(undefined);
     const readOnlyApi: ReadOnlyAppApi = bindings.readOnly;
     const appApi: AppApi = bindings.writable;
-    const compat: DesktopCompatibility = bindings.compatibility;
+    const compat: HostServices["compatibility"] = bindings.compatibility;
     // @ts-expect-error the common API exposes no generic request transport
     void readOnlyApi.request;
     // @ts-expect-error read-only bindings carry no shared runtime

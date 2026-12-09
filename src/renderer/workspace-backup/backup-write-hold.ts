@@ -1,5 +1,5 @@
-import type { Request } from "../../shared/types";
 import type { StorageFailureV1 } from "../../shared/private-storage-failure";
+import type { BackupRequest, RequestTransport } from "../host-bindings";
 import {
   requestStorageFailure,
   storageFailureMessageV1,
@@ -73,7 +73,7 @@ function isLocalRefusal(error: unknown): boolean {
   }
 }
 
-export type BackupWriteSend = <T>(request: Request) => Promise<T>;
+export type BackupWriteSend = RequestTransport<BackupRequest>;
 
 /** Dependencies are injected and may be replaced per render or per rebuilt
  * controller; the hold is not — it belongs to the App root for the session.
@@ -97,17 +97,17 @@ export type BackupWriteEntry = {
   /** create wraps the whole write-flow prepare: an entry guard, the prepare,
    * a second guard after the await (another flow may have latched
    * meanwhile), then the actual backup request. */
-  create<T>(request: Request): Promise<T>;
+  create<T>(request: BackupRequest): Promise<T>;
   /** restore/open keep their original Main-side preparation and
    * authorization; the renderer only guards the hold at the entry and at
    * the actual send boundary. */
-  write<T>(request: Request): Promise<T>;
+  write<T>(request: BackupRequest): Promise<T>;
   /** A pure read-only choose/preview: its failure or cancellation alone can
    * never create a hold, and it can never clear an existing one. */
-  query<T>(request: Request): Promise<T>;
+  query<T>(request: BackupRequest): Promise<T>;
 };
 
-function requestTypeOf(request: Request): string {
+function requestTypeOf(request: BackupRequest): string {
   try {
     const type = (request as {type?: unknown}).type;
     return typeof type === "string" ? type : "UNRECOGNIZED";
@@ -153,7 +153,7 @@ export function createBackupWriteEntry(
   return {
     held: () => hold.held(),
     heldFailure: () => hold.failure(),
-    async create<T>(request: Request): Promise<T> {
+    async create<T>(request: BackupRequest): Promise<T> {
       const requestType = requestTypeOf(request);
       // The create write flow checks the root hold and the current validated
       // queue/prepare diagnostic at both boundaries: before prepare, and
@@ -187,7 +187,7 @@ export function createBackupWriteEntry(
         return latch(error, requestType);
       }
     },
-    async write<T>(request: Request): Promise<T> {
+    async write<T>(request: BackupRequest): Promise<T> {
       const requestType = requestTypeOf(request);
       guard();
       try {
@@ -196,7 +196,7 @@ export function createBackupWriteEntry(
         return latch(error, requestType);
       }
     },
-    query<T>(request: Request): Promise<T> {
+    query<T>(request: BackupRequest): Promise<T> {
       return deps.send<T>(request);
     },
   };

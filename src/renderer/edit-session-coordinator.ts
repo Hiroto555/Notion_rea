@@ -44,7 +44,7 @@ export class EditSessionCoordinator {
   private lanes = new Map<string, Lane>();
   private listeners = new Set<(draftOnly?: boolean) => void>();
   private scheduler: SaveScheduler;
-  constructor(private readonly send: SaveTransport = (request) => window.folio.request(request),
+  constructor(private readonly send: SaveTransport,
     private readonly options: {timeoutMs?: number; uuid?: () => string; beforeSend?: () => Promise<void>; debounceMs?: number; maxWaitMs?: number} = {}) {
     this.scheduler = new SaveScheduler(options.debounceMs ?? 0, options.maxWaitMs);
   }

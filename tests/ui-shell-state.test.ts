@@ -96,11 +96,12 @@ const fakeStorage = (snapshot?: unknown) =>
   ({ readPressure: vi.fn(async () => snapshot) }) as unknown as StorageReadPort;
 
 describe("WorkspaceTools — the always-mounted 保存と復旧 entry", () => {
-  it("mounts both stateful panels unconditionally inside one native details", () => {
+  it("mounts both stateful panels inside one native details when maintenance is supplied", () => {
     resetHooks();
     const onRepairOrder = vi.fn();
     const storage = fakeStorage();
-    const element = WorkspaceTools({ storage, onRepairOrder }) as AnyElement;
+    const maintenance = vi.fn();
+    const element = WorkspaceTools({ storage, maintenance, onRepairOrder }) as AnyElement;
     expect(element.type).toBe("details");
     const body = findAll(
       element,
@@ -115,21 +116,22 @@ describe("WorkspaceTools — the always-mounted 保存と復旧 entry", () => {
         node.type === StoragePressurePanel ||
         node.type === WorkspaceMaintenancePanel,
     );
-    // Both panels are direct unconditional children: nothing between the
-    // closed disclosure and them can unmount running state or drafts.
+    // Closing the disclosure cannot unmount running state or drafts.
     expect(panels).toHaveLength(2);
     expect(panels[0].type).toBe(StoragePressurePanel);
     expect(panels[0].props!.storage).toBe(storage);
     expect(panels[1].type).toBe(WorkspaceMaintenancePanel);
+    expect(panels[1].props!.request).toBe(maintenance);
     expect(panels[1].props!.onRepairOrder).toBe(onRepairOrder);
   });
 
   it("re-renders the same disclosure tree — children are never conditionally unmounted", () => {
     resetHooks();
     const storage = fakeStorage();
+    const maintenance = vi.fn();
     for (const render of [nextRender(), nextRender(), nextRender()]) {
       void render;
-      const tree = WorkspaceTools({ storage }) as AnyElement;
+      const tree = WorkspaceTools({ storage, maintenance }) as AnyElement;
       expect(tree.type).toBe("details");
       expect(
         findAll(tree, (node) => node.type === StoragePressurePanel),
@@ -138,6 +140,12 @@ describe("WorkspaceTools — the always-mounted 保存と復旧 entry", () => {
         findAll(tree, (node) => node.type === WorkspaceMaintenancePanel),
       ).toHaveLength(1);
     }
+  });
+
+  it("does not show maintenance for a host that lacks the port", () => {
+    resetHooks();
+    const tree = WorkspaceTools({ storage: fakeStorage() }) as AnyElement;
+    expect(findAll(tree, (node) => node.type === WorkspaceMaintenancePanel)).toHaveLength(0);
   });
 
   it("mounts the caller's conflict-recovery rescue inside the same body", () => {
@@ -221,6 +229,7 @@ describe("WorkspaceTools — the always-mounted 保存と復旧 entry", () => {
     const markup = renderToStaticMarkup(
       createElement(WorkspaceTools, {
         storage: fakeStorage(),
+        maintenance: vi.fn(),
         onRepairOrder: () => {},
       }),
     );

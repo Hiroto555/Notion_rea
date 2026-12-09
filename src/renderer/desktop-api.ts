@@ -66,6 +66,7 @@ import type {
   ConflictPreviewRequest,
 } from "../shared/workspace-conflict-resolution";
 import type { SharedRuntimeAPI } from "../shared/shared-runtime-ipc";
+import type { CrashRecoveryRead } from "../shared/crash-recovery";
 import {
   isDocument,
   type DatabaseProjection,
@@ -74,6 +75,8 @@ import {
   type Snapshot,
 } from "../shared/types";
 import { isLosslessDatabaseData } from "../database/strict-database";
+import { createConflictRecoveryPort } from "./conflict-recovery-port";
+import type { RequestTransport, RootBindings } from "./host-bindings";
 import {
   createDiagnosticRequest,
   StorageFailureError,
@@ -81,17 +84,7 @@ import {
   unclassifiedRequestFailure,
 } from "./private-request";
 
-/** Desktop-shell compatibility transport for the generic callers that have
- * not migrated to a purpose port yet. It is only the existing v1 diagnostic
- * lane, never the legacy channel and never part of the common API. */
-export type DesktopCompatibility = {
-  request<T>(request: Request): Promise<T>;
-};
-export type DesktopRootBindings = {
-  readonly readOnly: ReadOnlyAppApi;
-  readonly writable: AppApi;
-  readonly compatibility: DesktopCompatibility;
-};
+type DesktopBridge = Pick<FolioAPI, "requestDiagnostic" | "shared"> & Partial<Pick<FolioAPI, "request">>;
 
 /** A purpose response that fails its own plain-data/type-structure check
  * closes to the same bounded local E as any other unprovable outcome — never
@@ -1619,14 +1612,12 @@ function boundSharedRuntime(
   }
 }
 
-/** One-time desktop root factory. It never invokes the bridge, never falls
- * back to the legacy channel and never throws synchronously on a missing or
- * old preload: every method and the compatibility transport fail closed as a
- * bounded E at the actual call. The bridge itself is neither wrapped nor
- * cloned; the shared object keeps its identity. */
+/** Compose the existing v1 lane and the explicitly legacy-only ports.
+ * A diagnostic failure never dispatches on the legacy channel. */
 export function createDesktopRootBindings(
-  bridge: Pick<FolioAPI, "requestDiagnostic" | "shared"> | undefined,
-): DesktopRootBindings {
+  bridge: DesktopBridge | undefined,
+  observeCheckpoint?: RootBindings["observeCheckpoint"],
+): RootBindings {
   const request = createDiagnosticRequest(
     bridge === undefined
       ? undefined
@@ -1983,5 +1974,22 @@ export function createDesktopRootBindings(
     storage,
     conflict,
   };
-  return { readOnly, writable, compatibility: { request } };
+  const legacy: RequestTransport = async <T>(input: Request) => {
+    if (typeof bridge?.request !== "function") throw new StorageFailureError(unclassifiedRequestFailure(input.type));
+    return bridge.request<T>(input);
+  };
+  return {
+    readOnly, writable,
+    compatibility: { request },
+    files: { request },
+    recovery: {
+      read: () => request<CrashRecoveryRead>({ type: "recovery:read" }),
+      write: (input) => request(input),
+      copy: (input) => request({ ...input, type: "recovery:copy" }),
+    },
+    maintenance: legacy,
+    conflictRecovery: createConflictRecoveryPort(legacy),
+    observeCheckpoint,
+    salvageOnStartup: async () => (await recovery.salvageRaw())?.directory ?? null,
+  };
 }

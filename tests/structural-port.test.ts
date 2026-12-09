@@ -842,12 +842,12 @@ describe("structural dialog wiring", () => {
     expect(release).toBeGreaterThan(applied);
   });
 
-  it("keeps the exchange signature, guards and semantic checks unchanged", () => {
+  it("keeps the exchange guards and semantic checks with the injected lane", () => {
     for (const marker of [
       "export type StructuralTransport",
-      "resolve = false",
+      "resolve: boolean",
       "timeoutMs = 30_000",
-      "send: StructuralTransport = (request) => window.folio.request(request)",
+      "send: StructuralTransport",
       "fingerprint = await operationFingerprint(op)",
       "send(request)",
       "result.operationId !== op.operationId",

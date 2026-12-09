@@ -78,10 +78,10 @@ function validApplied(operation: DatabaseOperation, result: DatabaseOperationRes
     Object.entries(command.patch).every(([key, value]) => sameSettingsValue((page as unknown as Record<string, unknown>)[key], value));
 }
 export function sendDatabaseOperation(operation: DatabaseOperation,
-  send: SaveTransport = (request) => window.folio.request(request), timeoutMs = 15_000): Promise<DiagnosticDatabaseOperationResult> {
+  send: SaveTransport, timeoutMs = 15_000): Promise<DiagnosticDatabaseOperationResult> {
   return exchange("database:commit", operation, send, timeoutMs);
 }
 export function resolveDatabaseOperation(operation: DatabaseOperation,
-  send: SaveTransport = (request) => window.folio.request(request), timeoutMs = 15_000): Promise<DiagnosticDatabaseOperationResult> {
+  send: SaveTransport, timeoutMs = 15_000): Promise<DiagnosticDatabaseOperationResult> {
   return exchange("database:resolve", operation, send, timeoutMs);
 }

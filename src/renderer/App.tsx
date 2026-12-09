@@ -28,7 +28,6 @@ const SharedWorkbench = lazy(() =>
   import("./shared/SharedWorkbench").then((mod) => ({ default: mod.SharedWorkbench })),
 );
 import { WorkspaceConflictRecoveryPanel } from "./WorkspaceConflictRecoveryPanel";
-import { conflictRecoveryPort } from "./conflict-recovery-port";
 import { Slice } from "@tiptap/pm/model";
 import { freshPastedSlice } from "../editor/block-identity";
 import { assertImportedImages, assertSupportedRichHTML, assertSupportedRichMarkdown } from "../document-io/rich-html-guard";
@@ -114,11 +113,10 @@ import { StructuralDatabaseDialog } from "./StructuralDatabaseDialog";
 import type { StructuralOperation } from "./structural-operation";
 import { CrashRecoveryDialog } from "./CrashRecoveryDialog";
 import { RecoveryCheckpoint, type RecoveryCheckpointStatus } from "./recovery-checkpoint";
-import { beginCheckpointObservation } from "./checkpoint-observation";
 import { prepareCrashRecovery } from "./prepare-crash-recovery";
 import { StorageFailureError } from "./private-request";
 import type { AppApi } from "../shared/app-api";
-import type { DesktopCompatibility } from "./desktop-api";
+import type { HostServices } from "./host-bindings";
 import { emptyCrashRecoverySnapshot, hasCrashRecoveryInput, type CrashRecoveryRead, type CrashRecoverySnapshot } from "../shared/crash-recovery";
 import { filterConditions, operatorNeedsValue } from "../database/model";
 import { RecordPage } from "../database/RecordPage";
@@ -227,21 +225,23 @@ type Dialog =
   "search" | "templates" | "trash" | "move" | "history" | "link" | "shortcuts" | null;
 export function App({
   api: appApi,
-  desktopCompatibility,
+  host,
   syncMessage,
   experimentalSharedUi = false,
 }: {
   api: AppApi;
-  desktopCompatibility: DesktopCompatibility;
+  host: HostServices;
   syncMessage?: string;
   experimentalSharedUi?: boolean;
 }) {
-  const api = desktopCompatibility.request;
+  const api = host.compatibility.request;
+  const fileRequest = host.files.request;
+  const { conflictRecovery: conflictRecoveryPort, recovery } = host;
   const recordAttachments = useMemo<RecordAttachmentActions>(() => ({
-    pick: () => api<AttachedFile | null>({type: "attach"}),
-    info: (url) => api<AttachmentInfo>({type: "attachmentInfo", url}),
-    download: (url) => api<string | null>({type: "downloadAttachment", url}),
-  }), [api]);
+    pick: () => fileRequest<AttachedFile | null>({type: "attach"}),
+    info: (url) => fileRequest<AttachmentInfo>({type: "attachmentInfo", url}),
+    download: (url) => fileRequest<string | null>({type: "downloadAttachment", url}),
+  }), [fileRequest]);
   const [sharedOpen,setSharedOpen]=useState(false);
   const sharedOpenRef=useRef(false);sharedOpenRef.current=sharedOpen;
   const [pages, setPages] = useState<Page[]>([]),
@@ -446,7 +446,7 @@ export function App({
   if (backupWriteState.current === null) {
     const hold = createBackupWriteHold();
     const deps: BackupWriteEntryDeps = {
-      send: api,
+      send: fileRequest,
       prepare: prepareWorkspaceBackup,
       prepareFailure: () => latchedRecoveryError(),
     };
@@ -665,8 +665,8 @@ export function App({
     await recoveryQueue.current.flush();
   };
   function enableRecovery(generation: number) {
-    recoveryQueue.current = new RecoveryCheckpoint(api, generation, setRecoveryStatus,
-      {diagnostics: "v1", ...beginCheckpointObservation(() => recoveryQueue.current)});
+    recoveryQueue.current = new RecoveryCheckpoint(recovery.write, generation, setRecoveryStatus,
+      {diagnostics: "v1", ...host.observeCheckpoint?.(() => recoveryQueue.current)});
     setRecoveryStatus(recoveryQueue.current.getStatus());
     recoveryEnabled.current = true;
   }
@@ -680,9 +680,12 @@ export function App({
   }
   /** Recheck the latch at the actual request boundary so a queue failure that
    * lands between an entry guard and a send still sends nothing. */
-  async function recoveryGuardedRequest<T>(request: Request): Promise<T> {
+  function assertRecoveryRequestAllowed() {
     const held = latchedRecoveryError();
     if (held) throw held;
+  }
+  async function recoveryGuardedRequest<T>(request: Request): Promise<T> {
+    assertRecoveryRequestAllowed();
     return api<T>(request);
   }
   async function resumeCrashRecovery(copy = false, retryPages = false) {
@@ -702,7 +705,8 @@ export function App({
         const body = first ? Object.assign({}, first.base, ...first.intents.map((intent) => "patch" in intent ? intent.patch : {})).doc : pageDoc;
         const title = !first && pageOperation?.command.kind === "createPage" && pageOperation.command.title
           ? pageOperation.command.title.slice(0, 480) + "（復旧入力）" : "復旧した入力";
-        await recoveryGuardedRequest<Page>({type: "recovery:copy", recoveryId: `checkpoint:${startupRecovery.generation}`,
+        assertRecoveryRequestAllowed();
+        await recovery.copy({recoveryId: `checkpoint:${startupRecovery.generation}`,
           input: {title, payload: snapshot, ...(body ? {doc: body} : {}), ...(first ? {sourcePageId: first.base.id} : {})}});
         if (!recoveryQueue.current) enableRecovery(startupRecovery.generation);
         await recoveryQueue.current!.retry();
@@ -822,13 +826,9 @@ export function App({
     return { ...state, pages: merged };
   };
   useEffect(() => {
-    if (!window.folio) {
-      setError("Electronで起動してください。npm run dev または npm start");
-      return;
-    }
     void refresh()
       .then(async (s) => {
-        const recovery = await api<CrashRecoveryRead>({type: "recovery:read"});
+        const restored = await recovery.read();
         setTheme(s.settings.theme || "light");
         if (s.settings.expanded)
           try {
@@ -847,10 +847,10 @@ export function App({
         setActiveId(id);
         history.current = [id];
         historyIndex.current = 0;
-        if (recovery.status === "blocked" || recovery.snapshot && hasCrashRecoveryInput(recovery.snapshot)) {
-          setStartupRecovery(recovery); return;
+        if (restored.status === "blocked" || restored.snapshot && hasCrashRecoveryInput(restored.snapshot)) {
+          setStartupRecovery(restored); return;
         }
-        enableRecovery(recovery.generation);
+        enableRecovery(restored.generation);
         setReady(true);
         if (recordIdsRef.current.has(id)) void openRecord(id, undefined, "full");
       })
@@ -1616,8 +1616,7 @@ export function App({
       ...emptyCrashRecoverySnapshot(),
       pageOperations: [entry.operation],
     };
-    await api<Page>({
-      type: "recovery:copy",
+    await recovery.copy({
       recoveryId: `page-operation:${entry.operation.operationId}`,
       input: { title, ...(doc ? { doc } : {}), payload: snapshot },
     });
@@ -1822,7 +1821,7 @@ export function App({
     }
     if (link.kind === "asset") {
       safe(async () => {
-        const saved = await api<string | null>({
+        const saved = await fileRequest<string | null>({
           type: "downloadAttachment",
           url: link.url,
         });
@@ -1830,7 +1829,7 @@ export function App({
       });
       return;
     }
-    safe(() => api({ type: "openExternal", url: link.url }));
+    safe(() => fileRequest({ type: "openExternal", url: link.url }));
   }
   function handleDocumentLinkClick(e: React.MouseEvent<HTMLElement>) {
     const a = (e.target as HTMLElement).closest("a");
@@ -1995,7 +1994,7 @@ export function App({
                       .replace(/</g, "&lt;") +
                     "</pre>",
               );
-      const path = await api<string | null>({
+      const path = await fileRequest<string | null>({
         type: "export",
         name: page.title,
         format,
@@ -2006,7 +2005,7 @@ export function App({
     });
   const importPage = () =>
     safe(async () => {
-      const file = await api<{
+      const file = await fileRequest<{
         name: string;
         format: string;
         content: string;
@@ -2080,7 +2079,7 @@ export function App({
     assertOwner();
     const payload = await attachmentPayload(file);
     assertOwner();
-    const attached = await api<AttachedFile>({type: "attachBytes", ...payload});
+    const attached = await fileRequest<AttachedFile>({type: "attachBytes", ...payload});
     assertOwner();
     return attached;
   }
@@ -2089,7 +2088,7 @@ export function App({
       const e = currentEditor(),
         id = activeRef.current;
       if (!page || !e) return;
-      const file = await api<{
+      const file = await fileRequest<{
         name: string;
         url: string;
         image: boolean;
@@ -2420,7 +2419,7 @@ export function App({
           <button
             onClick={() =>
               safe(async () => {
-                const path = await api<string>({ type: "backup" });
+                const path = await fileRequest<string | null>({ type: "backup" });
                 setError("診断用の原本コピー保存先: " + path + "（完全バックアップの復元には使えません）");
               })
             }
@@ -2954,18 +2953,19 @@ export function App({
             </details>
             <WorkspaceTools
               storage={appApi.storage}
+              maintenance={host.maintenance}
               markdownExport={<button onClick={() => safe(async () => {
                 await ensureSaved();
                 const path = await appApi.original.exportWorkspaceMarkdown();
                 if (path) setNotice("書き出し先 " + path);
               })}>Markdown一括書き出し</button>}
               onRepairOrder={openOrderRepair}
-              conflictRecovery={
+              conflictRecovery={conflictRecoveryPort && (
                 <details className="conflict-recovery-details" onKeyDown={closeDetailsOnEscape}>
                   <summary>保全した競合データを取り出す</summary>
                   <WorkspaceConflictRecoveryPanel port={conflictRecoveryPort} />
                 </details>
-              }
+              )}
             />
           </div>
           <div
@@ -3080,7 +3080,7 @@ export function App({
                     onClick={() =>
                       safe(() =>
                         mutate(async () => {
-                          const copies = await api<Page[] | null>({
+                          const copies = await fileRequest<Page[] | null>({
                             type: "recover",
                           });
                           if (copies?.length) {
@@ -3147,7 +3147,7 @@ export function App({
                       pendingRef.current++;
                       setPending(pendingRef.current);
                       try {
-                        const path = await api<string | null>({
+                        const path = await fileRequest<string | null>({
                           type: "exportPendingJournal",
                           content,
                         });
@@ -3223,7 +3223,7 @@ export function App({
                           pageRef.current,
                           edits.current.snapshot(),
                         );
-                        const path = await api<string | null>({
+                        const path = await fileRequest<string | null>({
                           type: "exportRecovery",
                           content,
                         });
@@ -3295,7 +3295,7 @@ export function App({
           >
             {creatingPage && <p role="status">ページを作成中です…</p>}
             {page ? (
-              <ErrorBoundary key={page.id} backup={() => api<string>({type: "backup"})}>
+              <ErrorBoundary key={page.id} backup={() => fileRequest<string | null>({type: "backup"})}>
               <article
                 className={
                   "document " + (effectivePageWidth(activeDatabase?.page ?? page) === "wide" ? "wide" : "")
@@ -3470,7 +3470,7 @@ export function App({
                         disabled={isPageLocked}
                         onClick={() =>
                           safe(async () => {
-                            const f = await api<{
+                            const f = await fileRequest<{
                               url: string;
                               image: boolean;
                             } | null>({ type: "attach" });
@@ -3524,7 +3524,7 @@ export function App({
                               type: "pageSource",
                               id: page.id,
                             });
-                            await api({
+                            await fileRequest({
                               type: "export",
                               name: page.title + "-original",
                               format: "json",
@@ -3652,7 +3652,7 @@ export function App({
             )}
           </div>
           {recordView && openedRecord?.record && (
-            <ErrorBoundary key={openedRecord.handle.sessionId} backup={() => api<string>({type: "backup"})} onClose={closeRecord}>
+            <ErrorBoundary key={openedRecord.handle.sessionId} backup={() => fileRequest<string | null>({type: "backup"})} onClose={closeRecord}>
             <RecordPage
               key={openedRecord.handle.sessionId}
               pageId={recordView.id}
@@ -4217,7 +4217,7 @@ export function App({
         backupHold={backupWriteHold}
         onClose={() => {if (!backupBusy.current) safe(async () => {
           if (!backupCloseReleaseAllowed(backupWriteHold)) {setBackupOpen(false); return;}
-          await api({type: "workspaceBackup:release"});
+          await fileRequest({type: "workspaceBackup:release"});
           setBackupOpen(false);
         });}}
         onBusyChange={(busy) => {backupBusy.current = busy;}}

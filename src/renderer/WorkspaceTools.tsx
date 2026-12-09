@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { StorageReadPort } from "../shared/app-api";
+import type { HostServices } from "./host-bindings";
 import { closeDetailsOnEscape } from "./details-keyboard";
 import {
   StoragePressurePanel,
@@ -21,11 +22,13 @@ import { WorkspaceMaintenancePanel } from "./WorkspaceMaintenancePanel";
  * here — reachable through the same entry point while a record is open. */
 export function WorkspaceTools({
   storage,
+  maintenance,
   onRepairOrder,
   conflictRecovery,
   markdownExport,
 }: {
   storage: StorageReadPort;
+  maintenance?: HostServices["maintenance"];
   onRepairOrder?: () => void;
   conflictRecovery?: ReactNode;
   markdownExport?: ReactNode;
@@ -49,7 +52,7 @@ export function WorkspaceTools({
       </summary>
       <div className="workspace-tools-body">
         <StoragePressurePanel storage={storage} onObservation={setPressure} />
-        <WorkspaceMaintenancePanel onRepairOrder={onRepairOrder} />
+        {maintenance && <WorkspaceMaintenancePanel request={maintenance} onRepairOrder={onRepairOrder} />}
         {markdownExport}
         {conflictRecovery}
       </div>

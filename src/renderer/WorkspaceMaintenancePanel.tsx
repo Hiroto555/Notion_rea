@@ -3,18 +3,17 @@ import type {
   ArchiveProposal,
   ManagedStorageOverview,
 } from "../shared/storage-overview";
-import type { Request } from "../shared/types";
+import type { HostServices } from "./host-bindings";
 import { WorkspaceLimitsPanel } from "./WorkspaceLimitsPanel";
 import { formatBackupBytes } from "./workspace-backup/WorkspaceBackupDialog";
 
 function bytes(n: number | null) {
   return n === null ? "未確認" : formatBackupBytes(n);
 }
-function call<T>(request: Request): Promise<T> {
-  return window.folio.request(request) as Promise<T>;
-}
-
-export function WorkspaceMaintenancePanel({ onRepairOrder }: { onRepairOrder?: () => void } = {}) {
+export function WorkspaceMaintenancePanel({ request: call, onRepairOrder }: {
+  request: NonNullable<HostServices["maintenance"]>;
+  onRepairOrder?: () => void;
+}) {
   const [overview, setOverview] = useState<ManagedStorageOverview>();
   const [baseline, setBaseline] = useState<ManagedStorageOverview>();
   const previous = useRef<ManagedStorageOverview>(undefined);
@@ -182,6 +181,7 @@ export function WorkspaceMaintenancePanel({ onRepairOrder }: { onRepairOrder?: (
           </div>
         )}
         <WorkspaceLimitsPanel
+          request={call}
           disabled={busy}
           onApplied={() => setOverview(undefined)}
         />

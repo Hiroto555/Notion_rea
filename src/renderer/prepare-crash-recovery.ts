@@ -46,7 +46,7 @@ export async function prepareCrashRecovery(input: CrashRecoverySnapshot,
     const operation: StructuralOperation = entry.family === "migration" ?
       {family: "migration", operation: legacyMigrationOperationSchema.parse(entry.operation)} :
       {family: "property", operation: propertyOperationSchema.parse(entry.operation)};
-    const result = recoveryPorts ? await exchangeStructural(operation, true, undefined, recoveryPorts.structuralSend) : await exchangeStructural(operation, true);
+    const result = await exchangeStructural(operation, true, undefined, recoveryPorts?.structuralSend ?? api);
     if (result.status !== "applied") throw new Error(result.message || "構成変更の結果を確認できません。");
   }
   const edits = [

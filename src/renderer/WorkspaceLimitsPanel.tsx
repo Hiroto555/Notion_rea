@@ -3,7 +3,7 @@ import type {
   ManagedGrowthLimits,
   WorkspaceLimitView,
 } from "../shared/storage-overview";
-import type { Request } from "../shared/types";
+import type { HostServices } from "./host-bindings";
 
 const MiB = 1024 ** 2;
 const fields = [
@@ -12,14 +12,12 @@ const fields = [
   ["maxBackupBytes", "バックアップ", MiB, "MiB"],
   ["maxReceiptRows", "保存記録", 1, "件"],
 ] as const;
-function call<T>(request: Request): Promise<T> {
-  return window.folio.request(request) as Promise<T>;
-}
-
 export function WorkspaceLimitsPanel({
+  request: call,
   disabled,
   onApplied,
 }: {
+  request: NonNullable<HostServices["maintenance"]>;
   disabled: boolean;
   onApplied: () => void;
 }) {
