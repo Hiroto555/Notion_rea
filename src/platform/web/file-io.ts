@@ -20,7 +20,7 @@ export interface BrowserFilePort {
 export type WebDocumentInput = { name: string; format: "md" | "html" | "json" | "pdf"; content: string };
 const webBackupName = "Folio.folio-web.json";
 const typeForFormat = { md: "text/markdown", html: "text/html", json: "application/json" };
-const markdownAssets = /(!?\[[^\]\n]*\]\(<?)(folio-asset:\/\/[^\s>)]+)(>?)(?=[ \t)])/g;
+const markdownAssets = /(!?\[(?:\\[^\n]|[^\]\\\n])*\]\(<?)(folio-asset:\/\/[^\s>)]+)(>?)(?=[ \t)])/g;
 
 async function readWebDocument(file: File, markdownOnly = false) {
   const match = (markdownOnly ? /\.(md|markdown)$/i : /\.(md|markdown|html|htm)$/i).exec(file.name);

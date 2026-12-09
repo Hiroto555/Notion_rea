@@ -1,8 +1,10 @@
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { unzipSync, strFromU8 } from "fflate";
+import { MarkdownManager } from "@tiptap/markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ATTACHMENT_MAX_BYTES } from "../src/shared/assets";
 import { emptyCrashRecoverySnapshot } from "../src/shared/crash-recovery";
+import { extensions } from "../src/shared/editor-schema";
 import type { Doc, Page, RecordProjection, Snapshot } from "../src/shared/types";
 import { createWebFiles, type BrowserFilePort } from "../src/platform/web/file-io";
 import { readWebSelection } from "../src/platform/web/active-workspace";
@@ -155,6 +157,21 @@ describe("Web file ports (no DOM)", () => {
     expect(() => f.files.openExternal("mailto:test@example.com")).toThrow();
     f.files.openExternal("https://example.com");
     expect(f.port.openExternal).toHaveBeenCalledWith("https://example.com");
+  });
+
+  it("bundles a Markdown attachment whose serialized label has escaped brackets", async () => {
+    const f = await fixture();
+    const { url, name } = await f.files.attachFile(new File(["fixture"], "file [1].txt"));
+    const manager = new MarkdownManager({ extensions: extensions() });
+    const doc: Doc = { type: "doc", content: [{ type: "paragraph", content: [{
+      type: "text", text: name, marks: [{ type: "link", attrs: { href: url } }],
+    }] }] };
+    await f.files.exportDocument({ name: "page", format: "md", content: manager.serialize(doc) });
+    const [filename, content] = f.port.download.mock.calls[0];
+    expect(filename).toBe("page.zip");
+    const entries = unzipSync(new Uint8Array(await content.arrayBuffer()));
+    expect(strFromU8(entries["page.md"])).toContain("(assets/1.txt)");
+    expect(strFromU8(entries["assets/1.txt"])).toBe("fixture");
   });
 });
 
