@@ -1,11 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildSync } from "esbuild";
 import { expect, it } from "vitest";
 import { Store } from "../src/persistence/store";
 import { convertLegacyRecordsInTransaction } from "../src/persistence/record-migration";
+import { RecordRepository } from "../src/persistence/record-repository";
+import { commitDatabaseOperation } from "../src/persistence/database-operations";
+import { prepareDatabaseCreation } from "../src/shared/database-operation";
+import { buildWorkspaceCheckpoint } from "../src/sync/workspace-checkpoint";
 
 it("keeps v3 readable, rejects an incomplete v4, and rolls back an unknown record marker", () => {
   const root = mkdtempSync(resolve("output/record-version-"));
@@ -106,6 +110,67 @@ it("the fetched old Store rejects a synthetic v4 sentinel and can open the pre-c
     expect(readFileSync(snapshot).length).toBeGreaterThan(0);
   } finally {
     store?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60000);
+
+it("the previous Store refuses upgraded workspaces and checkpoints without modifying them", () => {
+  const root = mkdtempSync(resolve("output/subitem-version-boundary-"));
+  const source = join(root, "source");
+  const path = join(root, "workspace.sqlite");
+  try {
+    execFileSync("mkdir", [source]);
+    const archive = execFileSync(
+      "git",
+      ["archive", "08a2bd1c3b6b924b7e5e928220abdcad51a80cad", "src"],
+      { maxBuffer: 20_000_000 },
+    );
+    execFileSync("tar", ["-xf", "-", "-C", source], { input: archive });
+    buildSync({
+      entryPoints: {
+        "old-store": join(source, "src/persistence/store.ts"),
+        "old-checkpoint": join(source, "src/sync/workspace-checkpoint.ts"),
+      },
+      outdir: root,
+      outExtension: { ".js": ".cjs" },
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      target: "node24",
+      logLevel: "silent",
+    });
+    const store = new Store(path);
+    let checkpoints: string;
+    try {
+      const owner = commitDatabaseOperation(store, prepareDatabaseCreation("Projects")).page!;
+      const records = new RecordRepository(store);
+      const parent = records.create(owner.id, "Parent", {});
+      const child = records.create(owner.id, "Child", {});
+      const flat = buildWorkspaceCheckpoint(store.db);
+      records.reparent(child.pageId, owner.id, child.revision, parent.pageId);
+      checkpoints = JSON.stringify([flat, buildWorkspaceCheckpoint(store.db)]);
+    } finally {
+      store.close();
+    }
+    const before = readFileSync(path);
+    const previous = spawnSync(process.execPath, ["-e", `
+      const { Store } = require(process.argv[1]);
+      const { validateWorkspaceCheckpoint } = require(process.argv[2]);
+      const [flat, tree] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      if (!validateWorkspaceCheckpoint(flat) || validateWorkspaceCheckpoint(tree))
+        throw new Error("Unexpected checkpoint compatibility");
+      try {
+        const store = new Store(process.argv[3]);
+        store.close();
+        throw new Error("Old Store unexpectedly opened a hierarchy workspace");
+      } catch (error) {
+        if (!error.message.includes("unsupported record store")) throw error;
+      }
+    `, join(root, "old-store.cjs"), join(root, "old-checkpoint.cjs"), path],
+    { input: checkpoints, encoding: "utf8" });
+    expect(previous.status, previous.stderr).toBe(0);
+    expect(readFileSync(path)).toEqual(before);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }, 60000);

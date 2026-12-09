@@ -112,6 +112,19 @@ export function visibleRecords(display: DatabaseDisplay): RecordProjection[] {
   });
 }
 
+export function sortedTableRecords(display: DatabaseDisplay): RecordProjection[] {
+  const { data, view } = display;
+  return visibleRecords({
+    ...display,
+    data: {
+      ...data,
+      filter: "",
+      views: data.views.map(candidate => candidate.id === view.id
+        ? { ...candidate, filterText: "", filter: {...view.filter, conditions: []} } : candidate),
+    },
+  });
+}
+
 export function recordIsVisible(
   display: DatabaseDisplay,
   pageId: string,
@@ -149,7 +162,8 @@ export function boardConfig(
 ): { propertyId: string; direction: "asc" | "desc" } | null {
   const view = display.view;
   const propertyId =
-    view.groupBy?.propertyId ??
+    (view.groupBy && propertyType(display.data, view.groupBy.propertyId) !== "attachment"
+      ? view.groupBy.propertyId : undefined) ??
     display.settings.properties.find((property) => property.type === "select")
       ?.id;
   if (!propertyId) return null;
@@ -499,6 +513,7 @@ export function formatValue(
   value: FilterValue | null | undefined,
 ): string {
   if (value === undefined || value === null || value === "") return "";
+  if (property.type === "attachment") return "添付ファイル";
   if (property.type === "checkbox") return value ? "☑" : "☐";
   return String(value);
 }

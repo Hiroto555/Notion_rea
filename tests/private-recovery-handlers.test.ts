@@ -496,8 +496,8 @@ describe("actual createPrivateRequestHandlers -> private recovery helper", () =>
 });
 
 describe("Main source lock and helper shape (static, no Electron import)", () => {
-  const acceptedMainSha256 = "168a36972f7cf3aade0f0dabe0a67db4988027f64cf57568bfc183247b8a95d5";
-  const acceptedMainBytes = 51997;
+  const acceptedMainSha256 = "a28aaf7aecdc45dcf6621884d39cb642ad1dffaffd0e0d721726d0b677ac7863";
+  const acceptedMainBytes = 52197;
   const indexSource = () => readFileSync(join(__dirname, "..", "src", "main", "index.ts"), "utf8");
 
   it("reconstructs the accepted Main bytes by removing the new import and restoring the old three lines", () => {

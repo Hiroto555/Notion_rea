@@ -28,6 +28,7 @@ import {
   type SharedCopyMetadata,
 } from "../collaboration/runtime/copy";
 import type { Store } from "../persistence/store";
+import { databaseHasRecordHierarchy } from "../persistence/record-version";
 
 const HASH = /^[a-f0-9]{64}$/;
 const MAX_ASSET_BYTES = 20_000_000;
@@ -385,6 +386,7 @@ function databaseMetadata(
   if (!Array.isArray(value.rows) || value.rows.length !== 0)
     fail("COPY_SOURCE_DATABASE_ROWS");
   if (!registeredDatabase(db, id)) fail("COPY_SOURCE_DATABASE");
+  if (databaseHasRecordHierarchy(db, id)) fail("COPY_SOURCE_RECORD_HIERARCHY");
   return { kind: "database", properties: normalizeCopyProperties(value.properties) };
 }
 
@@ -420,6 +422,8 @@ function readPrivateCopySourcesAtSnapshot(
   for (const id of selected) {
     const page = readSelectedPage(db, id);
     const membership = readMembership(db, id);
+    if (membership && databaseHasRecordHierarchy(db, membership.database_page_id))
+      fail("COPY_SOURCE_RECORD_HIERARCHY");
     if (membership !== null) {
       if (page.kind !== "page" || page.database !== null)
         fail("COPY_SOURCE_RECORD");

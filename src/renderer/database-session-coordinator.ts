@@ -28,7 +28,7 @@ export type DatabaseSessionView = {
 };
 type Intent = {seq: number} & (
   {kind: "page"; patch: RecordPagePatch} | {kind: "settings"; intent: SettingsIntent} |
-  {kind: "createRecord"; title: string; values: Record<string, FilterValue>}
+  {kind: "createRecord"; title: string; values: Record<string, FilterValue>; parent?: {pageId: string; revision: number}}
 );
 type Lane = {handle: EditSessionHandle; page: Page; projection: DatabaseProjection; intents: Intent[];
   seq: number; state: EditSessionState; error?: string; operation?: DatabaseOperation;
@@ -128,8 +128,9 @@ export class DatabaseSessionCoordinator {
     applySettingsIntent(this.overlay(lane).projection.settings, intent);
     return this.add(lane, {kind: "settings", intent});
   }
-  createRecord(handle: EditSessionHandle, title: string, values: Record<string, FilterValue> = {}) {
-    return this.add(this.lane(handle), {kind: "createRecord", title, values});
+  createRecord(handle: EditSessionHandle, title: string, values: Record<string, FilterValue> = {},
+    parent?: {pageId: string; revision: number}) {
+    return this.add(this.lane(handle), {kind: "createRecord", title, values, ...(parent ? {parent} : {})});
   }
   flushAll() {
     return Promise.all([...this.lanes.values()].filter(lane => lane.running || lane.intents.length)
@@ -145,7 +146,7 @@ export class DatabaseSessionCoordinator {
         let command: DatabaseOperation["command"];
         try {
           command = entry.kind === "createRecord" ? {kind: "createRecord", databasePageId: id, revision: lane.page.revision,
-            title: entry.title, values: entry.values} : {kind: "updateDatabase", databasePageId: id, revision: lane.page.revision,
+            title: entry.title, values: entry.values, ...(entry.parent ? {parent: entry.parent} : {})} : {kind: "updateDatabase", databasePageId: id, revision: lane.page.revision,
             patch: entry.kind === "page" ? entry.patch : {},
             settings: entry.kind === "settings" ? applySettingsIntent(lane.projection.settings, entry.intent) : lane.projection.settings};
         } catch (error) {

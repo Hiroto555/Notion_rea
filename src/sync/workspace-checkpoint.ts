@@ -3,6 +3,8 @@ import { parseAssetURL } from "../shared/assets";
 import { isLosslessDatabaseData } from "../database/strict-database";
 import { normalizeDatabaseData } from "../database/model";
 import { isDocument, textOf, type Page } from "../shared/types";
+import { assertRecordHierarchy } from "../shared/record-hierarchy";
+import { enableRecordHierarchy, recordParentColumn, validateRecordStoreVersion } from "../persistence/record-version";
 import {
   canonicalJson,
   MAX_CHECKPOINT_BYTES,
@@ -18,6 +20,7 @@ import {
  */
 export const WORKSPACE_CHECKPOINT_NAME = "folio-workspace";
 export const WORKSPACE_CHECKPOINT_VERSION = 1;
+export const HIERARCHY_CHECKPOINT_VERSION = 2;
 export const WORKSPACE_SYNC_SCHEMA_VERSION = 1;
 
 export const WORKSPACE_CONTENT_TABLES = [
@@ -163,6 +166,14 @@ const TABLE_SPECS: readonly TableSpec[] = [
     key: [0, 1],
   },
 ] as const;
+
+function hierarchySpec(base: TableSpec): TableSpec {
+  return base.name !== "record_memberships" ? base : {
+    ...base,
+    columns: [...base.columns, { field: "parent_record_id", kind: "nullable-string" }],
+    select: "SELECT page_id,database_page_id,position,values_json,parent_record_id FROM record_memberships ORDER BY page_id",
+  };
+}
 
 type CheckpointValue = string | number | null;
 type CheckpointRow = CheckpointValue[];
@@ -363,16 +374,31 @@ export function assetManifestFromRows(
  * payload has one exact schema. */
 export function buildWorkspaceCheckpoint(db: DatabaseSync): Checkpoint {
   assertKnownWorkspaceTables(db);
+  const hasParentColumn = recordParentColumn(db) !== "NULL";
+  if (hasParentColumn) validateRecordStoreVersion(db);
+  // Keep the exact legacy bytes (including hashes) for flat content.
+  const hierarchy = hasParentColumn && !!db.prepare(
+    "SELECT 1 FROM record_memberships WHERE parent_record_id IS NOT NULL LIMIT 1",
+  ).get();
   const tables = {} as ParsedTables;
-  for (const spec of TABLE_SPECS) tables[spec.name] = readTable(db, spec);
+  for (const spec of TABLE_SPECS) tables[spec.name] = readTable(db, hierarchy ? hierarchySpec(spec) : spec);
   const assets = assetManifestFromRows(tables.assets);
   return {
     format: "folio-checkpoint/v1",
     name: WORKSPACE_CHECKPOINT_NAME,
-    version: WORKSPACE_CHECKPOINT_VERSION,
+    version: hierarchy ? HIERARCHY_CHECKPOINT_VERSION : WORKSPACE_CHECKPOINT_VERSION,
     payload: { tables },
     assets,
   };
+}
+
+/** Import only after validation, with Pages and registered owners installed. */
+export function insertCheckpointMemberships(db: DatabaseSync, version: number, rows: CheckpointRow[]): void {
+  if (version === HIERARCHY_CHECKPOINT_VERSION) enableRecordHierarchy(db);
+  const statement = db.prepare(version === HIERARCHY_CHECKPOINT_VERSION
+    ? "INSERT INTO record_memberships(page_id,database_page_id,position,values_json,parent_record_id) VALUES(?,?,?,?,?)"
+    : "INSERT INTO record_memberships(page_id,database_page_id,position,values_json) VALUES(?,?,?,?)");
+  for (const row of rows) statement.run(...row);
 }
 
 function parseEnvelope(value: unknown): InspectedCheckpoint {
@@ -391,7 +417,7 @@ function parseEnvelope(value: unknown): InspectedCheckpoint {
     "Unsupported checkpoint name",
   );
   requireCheckpoint(
-    value.version === WORKSPACE_CHECKPOINT_VERSION,
+    value.version === WORKSPACE_CHECKPOINT_VERSION || value.version === HIERARCHY_CHECKPOINT_VERSION,
     "Unsupported checkpoint version",
   );
   requireCheckpoint(isPlainObject(value.payload), "Invalid checkpoint payload");
@@ -402,7 +428,8 @@ function parseEnvelope(value: unknown): InspectedCheckpoint {
   );
   exactKeys(value.payload.tables, WORKSPACE_CONTENT_TABLES, "table");
   const tables = {} as ParsedTables;
-  for (const spec of TABLE_SPECS) {
+  for (const base of TABLE_SPECS) {
+    const spec = value.version === HIERARCHY_CHECKPOINT_VERSION ? hierarchySpec(base) : base;
     const raw = value.payload.tables[spec.name];
     requireCheckpoint(Array.isArray(raw), `Invalid ${spec.name} rows`);
     const rows: CheckpointRow[] = [];
@@ -444,6 +471,8 @@ function parseEnvelope(value: unknown): InspectedCheckpoint {
     }
     tables[spec.name] = rows;
   }
+  if (value.version === HIERARCHY_CHECKPOINT_VERSION)
+    requireCheckpoint(tables.record_memberships.some(row => row[4] !== null), "Non-canonical flat checkpoint version");
   requireCheckpoint(Array.isArray(value.assets), "Invalid checkpoint assets");
   const manifest: AssetManifest[] = [];
   for (const entry of value.assets) {
@@ -777,6 +806,11 @@ function inspectCheckpoint(value: unknown): InspectedCheckpoint {
     members.set(pageId, databasePageId);
     memberValues.set(pageId, values);
   }
+  assertRecordHierarchy(tables.record_memberships.map(row => ({
+    pageId: row[0] as string,
+    databasePageId: row[1] as string,
+    parentRecordId: row[4] as string | null | undefined,
+  })));
 
   // Record rows and registered databases are fixed anchors. The ordinary
   // create/move paths reject children under them; a checkpoint must not
@@ -1274,8 +1308,12 @@ function readInteger(row: Record<string, unknown>, key: string): number {
 export function validateWorkspaceSyncSchema(db: DatabaseSync): void {
   try {
     assertKnownWorkspaceTables(db);
-    for (const [name, columns] of Object.entries(CONTENT_SCHEMA))
-      assertTableShape(db, name, columns);
+    for (const [name, columns] of Object.entries(CONTENT_SCHEMA)) {
+      const expected = name === "record_memberships" && recordParentColumn(db) !== "NULL"
+        ? [...columns, { name: "parent_record_id", type: "TEXT", notnull: 0, pk: 0 }]
+        : columns;
+      assertTableShape(db, name, expected);
+    }
     for (const [name, columns] of Object.entries(SYNC_SCHEMA))
       assertTableShape(db, name, columns);
 

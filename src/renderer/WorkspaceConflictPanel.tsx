@@ -3,7 +3,7 @@ import type { CapabilitiesReadPort, WorkspaceConflictPort } from "../shared/app-
 import type { WorkspaceConflictCandidateSummary, WorkspaceConflictInspection,
   WorkspaceConflictView } from "../shared/workspace-conflict-view";
 import { compareConflictPages, type ConflictPageComparison } from "./conflict-page-comparison";
-import { compareConflictRecords, type ConflictRecordComparison } from "./conflict-record-comparison";
+import { compareConflictRecords, conflictRecordParentText, type ConflictRecordComparison } from "./conflict-record-comparison";
 import { WorkspaceConflictDecisionControls } from "./WorkspaceConflictDecisionControls";
 import { fileExportNotice } from "./capability-notice";
 
@@ -117,11 +117,11 @@ export function WorkspaceConflictPanel({showCandidates = true, inputReady = () =
         </span>}
         <button type="button" disabled={busy || inspection.remote.checkpointHash === null} onClick={() => void compareRecords(inspection)}>移行済みDBレコードを比較</button>
         {recordComparison && <span className="conflict-comparison">
-          <span>変更のある移行済みレコード {recordComparison.totalChanged} 件（最大50件）。題名・ゴミ箱の状態・所属・順序・値を比較します。旧形式のDB行・DB設定・本文・履歴・添付本体は含みません。値は各500文字まで、項目は識別子で表示します。</span>
+          <span>変更のある移行済みレコード {recordComparison.totalChanged} 件（最大50件）。題名・ゴミ箱の状態・所属・親レコード・順序・値を比較します。旧形式のDB行・DB設定・本文・履歴・添付本体は含みません。値は各500文字まで、項目は識別子で表示します。</span>
           {recordComparison.differences.map((difference) => <span key={difference.pageId} className="conflict-comparison-page">
             <strong>レコードID: {difference.pageId}{difference.moved ? " · 所属DB変更" : ""}</strong>
             {([['ローカル', difference.local], ['リモート', difference.remote]] as const).map(([label, row]) =>
-              <span key={label}><strong>{label}: {row ? `${row.title || '(無題)'} · ${row.deletedAt === null ? '通常' : 'ゴミ箱'} · DB ${row.databasePageId} · 位置 ${row.position}` : 'この候補にはありません'}</strong>
+              <span key={label}><strong>{label}: {row ? `${row.title || '(無題)'} · ${row.deletedAt === null ? '通常' : 'ゴミ箱'} · DB ${row.databasePageId} · 位置 ${row.position} · ${conflictRecordParentText(row)}` : 'この候補にはありません'}</strong>
                 {row && <span className="conflict-comparison-body">{row.values}{row.valuesTruncated ? '\n…（省略）' : ''}</span>}</span>)}
           </span>)}
           {recordComparison.totalChanged > recordComparison.differences.length && <span>残り {recordComparison.totalChanged - recordComparison.differences.length} 件は省略しています。</span>}

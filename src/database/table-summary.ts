@@ -147,7 +147,7 @@ export function buildDatabaseCsv(
   const lines = rows.map((record) => {
     const title = recordTitle(record);
     const cells = properties.map((property) =>
-      formatValue(property, recordValue(record, property.id)),
+      property.type === "attachment" ? "" : formatValue(property, recordValue(record, property.id)),
     );
     const formulaCells = formulaColumns.map((fc) =>
       formatFormulaResult(evaluateFormula(fc.expression, properties, record)),

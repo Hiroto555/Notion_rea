@@ -1,4 +1,5 @@
 import { purgeTrash } from "./purge-trash";
+import { assertRecordAttachment } from "./assets";
 import { WorkspaceLimitSettings } from "./workspace-limit-settings";
 import { searchPages } from "./search-query";
 import { DatabaseSync } from "node:sqlite";
@@ -907,7 +908,10 @@ export class Store {
               (property.type === "select" && value !== "" && !property.options?.includes(String(value)))
             )) throw new Error("プロパティの種類または選択肢が変わりました。入力を保持しています。");
             if (value === null) delete values[key];
-            else values[key] = value;
+            else {
+              if (property.type === "attachment") assertRecordAttachment(this.db, this.path, value);
+              values[key] = value;
+            }
           }
           if (!fileFits(JSON.stringify(values))) throw new Error("Record values exceed the file limit");
           page = this.updateRecordInTransaction({
@@ -1004,7 +1008,9 @@ export class Store {
     if (names.has("record_memberships")) {
       const expected: Record<string, [string, string, number, number][]> = {
         record_databases: [["database_page_id", "TEXT", 0, 1]],
-        record_memberships: [["page_id", "TEXT", 0, 1], ["database_page_id", "TEXT", 1, 0], ["position", "INTEGER", 1, 0], ["values_json", "TEXT", 1, 0]],
+        record_memberships: [["page_id", "TEXT", 0, 1], ["database_page_id", "TEXT", 1, 0], ["position", "INTEGER", 1, 0], ["values_json", "TEXT", 1, 0],
+          ...(names.has("folio_record_schema") && this.db.prepare("SELECT version FROM folio_record_schema").get()?.version === 2
+            ? [["parent_record_id", "TEXT", 0, 0] as [string, string, number, number]] : [])],
         record_value_versions: [["version_id", "INTEGER", 0, 1], ["values_json", "TEXT", 1, 0]],
       };
       for (const [table, columns] of Object.entries(expected)) {
@@ -1463,6 +1469,8 @@ export class Store {
         );
       case "record:patch":
         return new RecordRepository(this).patch(r.pageId, r.databasePageId, r.revision, r.patch);
+      case "record:reparent":
+        return new RecordRepository(this).reparent(r.pageId, r.databasePageId, r.revision, r.parentRecordId);
       case "record:trash":
         return new RecordLifecycle(this).trashRecord(r.pageId, r.revision, r.databasePageId);
       case "record:restore":

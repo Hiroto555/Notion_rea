@@ -21,7 +21,7 @@ import {
 import { pushRecentPageId, resolveRecentPages } from "./recent-pages";
 import { computeDocumentStats, formatReadingTime, localStorageLabel } from "./document-stats";
 import { attachmentPayload } from "../editor/external-attachments";
-import type { AttachedFile } from "../shared/assets";
+import type { AttachedFile, AttachmentInfo, RecordAttachmentActions } from "../shared/assets";
 import { SaveScheduler } from "./save-scheduler";
 import {createPortal} from "react-dom";
 const SharedWorkbench = lazy(() =>
@@ -237,6 +237,11 @@ export function App({
   experimentalSharedUi?: boolean;
 }) {
   const api = desktopCompatibility.request;
+  const recordAttachments = useMemo<RecordAttachmentActions>(() => ({
+    pick: () => api<AttachedFile | null>({type: "attach"}),
+    info: (url) => api<AttachmentInfo>({type: "attachmentInfo", url}),
+    download: (url) => api<string | null>({type: "downloadAttachment", url}),
+  }), [api]);
   const [sharedOpen,setSharedOpen]=useState(false);
   const sharedOpenRef=useRef(false);sharedOpenRef.current=sharedOpen;
   const [pages, setPages] = useState<Page[]>([]),
@@ -1177,7 +1182,7 @@ export function App({
     creatingRows.current.add(ownerId);
     redrawSessions((n) => n + 1);
     try {
-      const seq = databases.current.createRecord(database.handle, input.title, input.values);
+      const seq = databases.current.createRecord(database.handle, input.title, input.values, input.parent);
       await databases.current.flush(ownerId);
       const saved = databases.current.get(ownerId)?.lastResult;
       if (!saved?.record || saved.seq !== seq) throw new Error("行の追加結果を確認してください。");
@@ -1185,14 +1190,17 @@ export function App({
     }
     finally {creatingRows.current.delete(ownerId); redrawSessions((n) => n + 1);}
   }
-  function recordActions(owner: string): Pick<DatabaseCallbacks, "trashRecord" | "restoreRecord" | "duplicateRecord"> {
-    async function changeRecord<T>(type: "record:trash" | "record:duplicate" | "record:restore", id: string, observed: number) {
+  function recordActions(owner: string) {
+    async function changeRecord<T>(type: "record:trash" | "record:duplicate" | "record:restore" | "record:reparent",
+      id: string, observed: number, parentRecordId: string | null = null) {
       const installed = sessions.current.get(id);
       if (installed && (installed.record?.databasePageId !== owner || installed.baseRevision !== observed))
         throw new Error("レコードの版が変わりました。");
       return workspaceAction(async () => {
         const revision = sessions.current.get(id)?.baseRevision ?? observed;
         try {
+          if (type === "record:reparent")
+            return await api<T>({type, databasePageId: owner, pageId: id, revision, parentRecordId});
           return await api<T>({type, databasePageId: owner, pageId: id, revision});
         } finally {
           if (recordViewRef.current?.owner === owner) closeRecord();
@@ -1202,9 +1210,11 @@ export function App({
       });
     }
     return {
-      trashRecord: (id, rev) => changeRecord<void>("record:trash", id, rev),
-      duplicateRecord: (id, rev) => changeRecord<RecordProjection>("record:duplicate", id, rev),
-      restoreRecord: (id, rev) => changeRecord<RecordProjection>("record:restore", id, rev),
+      trashRecord: (id: string, rev: number) => changeRecord<void>("record:trash", id, rev),
+      duplicateRecord: (id: string, rev: number) => changeRecord<RecordProjection>("record:duplicate", id, rev),
+      restoreRecord: (id: string, rev: number) => changeRecord<RecordProjection>("record:restore", id, rev),
+      reparentRecord: (id: string, rev: number, parent: string | null) =>
+        changeRecord<RecordProjection>("record:reparent", id, rev, parent),
     };
   }
   function confirmPurge(target?: Page) {
@@ -3558,6 +3568,7 @@ export function App({
                     />
                   ) : recordDatabaseIdsRef.current.has(page.id) ? (
                     <LiveRecordDatabase
+                      attachments={recordAttachments}
                       key={page.id + ":" + databaseEpoch}
                       pages={pagesById}
                       snapshotRecords={snapshotRecords.current}
@@ -3648,7 +3659,8 @@ export function App({
               record={openedRecord.record}
               draft={{ title: openedRecord.record.title, values: openedRecord.record.values }}
               properties={pageRef.current.find((p) => p.id === recordView.owner)?.database?.properties ?? []}
-              editablePropertyTypes={["text", "number", "checkbox", "select", "date"]}
+              editablePropertyTypes={["text", "number", "checkbox", "select", "date", "attachment"]}
+              attachments={recordAttachments}
               propertyInputTexts={numberDrafts.current[recordView.id]}
               onPropertyInputTextChange={(propertyId, text) => setNumberDraft(recordView.id, propertyId, text)}
               mode={recordView.mode}

@@ -1,6 +1,6 @@
 import type { Checkpoint } from "../sync/protocol";
 import { hashCheckpoint, requireCondition } from "../sync/protocol";
-import { buildWorkspaceCheckpoint, pageSearchBody, validateWorkspaceCheckpoint } from "../sync/workspace-checkpoint";
+import { buildWorkspaceCheckpoint, insertCheckpointMemberships, pageSearchBody, validateWorkspaceCheckpoint } from "../sync/workspace-checkpoint";
 import type { Page } from "../shared/types";
 import type { Store } from "./store";
 import { RecordRepository } from "./record-repository";
@@ -39,7 +39,7 @@ export function initializeRecoveredContent(store: Store, checkpoint: Checkpoint,
     insert("INSERT INTO versions(id,pageId,createdAt,title,doc,database) VALUES(?,?,?,?,?,?)","versions");
     insert("INSERT INTO assets(id,metadata) VALUES(?,?)","assets");
     insert("INSERT INTO record_databases(database_page_id) VALUES(?)","record_databases");
-    insert("INSERT INTO record_memberships(page_id,database_page_id,position,values_json) VALUES(?,?,?,?)","record_memberships");
+    insertCheckpointMemberships(db, checkpoint.version, tables.record_memberships);
     insert("INSERT INTO record_value_versions(version_id,values_json) VALUES(?,?)","record_value_versions");
     insert("INSERT INTO record_database_trash_batches(database_page_id,deleted_revision,deleted_at) VALUES(?,?,?)","record_database_trash_batches");
     insert("INSERT INTO record_database_trash_members(database_page_id,page_id,deleted_revision) VALUES(?,?,?)","record_database_trash_members");

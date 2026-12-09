@@ -1,4 +1,4 @@
-import { ATTACHMENT_MAX_BASE64 } from "./assets";
+import { ATTACHMENT_MAX_BASE64, isAttachmentReference, parseAssetURL } from "./assets";
 import { archiveTargetSchema, archiveCursorSchema } from "./conflict-recovery";
 import type { PageWidth } from "./page-layout";
 import type { DatabaseChartSettings } from "./database-chart";
@@ -8,7 +8,6 @@ import { crashRecoverySnapshotSchema } from "./crash-recovery";
 import { migrationPreviewRequestSchema, migrationCommitRequestSchema, migrationResolveRequestSchema } from "./legacy-migration-operation";
 import { propertyPreviewRequestSchema, propertyCommitRequestSchema, propertyResolveRequestSchema } from "./property-operation";
 import { validDocument } from "./validation";
-import { parseAssetURL } from "./assets";
 import { fileFits } from "./limits";
 import { normalizeDatabaseData } from "../database/model";
 import { isLosslessDatabaseData } from "../database/strict-database";
@@ -26,7 +25,7 @@ export const isDocument = (value: unknown): value is Doc =>
 export type Property = {
   id: string;
   name: string;
-  type: "text" | "number" | "select" | "date" | "checkbox";
+  type: "text" | "number" | "select" | "date" | "checkbox" | "attachment";
   options?: string[];
 };
 export type RecordRow = {
@@ -38,6 +37,8 @@ export type RecordRow = {
 export type RecordProjection = Readonly<{
   pageId: string;
   databasePageId: string;
+  /** Absent in older operation receipts; equivalent to a top-level record. */
+  parentRecordId?: string | null;
   revision: number;
   title: string;
   icon: string;
@@ -60,6 +61,7 @@ export type DatabaseCallbacks = {
   createRecord: (input: {
     title: string;
     values: Record<string, FilterValue>;
+    parent?: { pageId: string; revision: number };
   }) => Promise<RecordProjection>;
   patchRecord: (
     pageId: string,
@@ -110,6 +112,13 @@ export type RecordRequest =
       databasePageId: string;
       revision: number;
       patch: RecordPatch;
+    }
+  | {
+      type: "record:reparent";
+      pageId: string;
+      databasePageId: string;
+      revision: number;
+      parentRecordId: string | null;
     }
   | {
       type: "record:trash" | "record:restore" | "record:duplicate";
@@ -342,6 +351,7 @@ export const databaseOperationSchema = z.object({
       title: z.string().max(500), settings: databaseSettingsSchema}).strict(),
     z.object({kind: z.literal("createRecord"), databasePageId: z.string().min(1).max(500),
       revision: z.number().int().nonnegative().safe(), title: z.string().max(500),
+      parent: z.object({pageId: z.string().min(1).max(500), revision: z.number().int().nonnegative().safe()}).strict().optional(),
       values: recordValuePatchSchema.refine((values) => Object.values(values).every((value) => value !== null), "Null initial value")}).strict(),
     z.object({kind: z.literal("updateDatabase"), databasePageId: z.string().min(1).max(500),
       revision: z.number().int().nonnegative().safe().max(Number.MAX_SAFE_INTEGER - 1),
@@ -534,6 +544,13 @@ export const requestSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({
+    type: z.literal("record:reparent"),
+    pageId: z.string().min(1).max(500),
+    databasePageId: z.string().min(1).max(500),
+    revision: z.number().int().nonnegative().safe(),
+    parentRecordId: z.string().min(1).max(500).nullable(),
+  }).strict(),
+  z.object({
     type: z.literal("create"),
     parentId: z.string().nullable(),
     kind: z.enum(["page", "database"]),
@@ -608,6 +625,10 @@ export const requestSchema = z.discriminatedUnion("type", [
     dataBase64: z.string().max(ATTACHMENT_MAX_BASE64)}).strict(),
   z.object({type: z.literal("exportWorkspaceMarkdown")}).strict(),
   z.object({ type: z.literal("attach") }),
+  z.object({
+    type: z.literal("attachmentInfo"),
+    url: z.string().refine(isAttachmentReference, "Invalid asset URL"),
+  }).strict(),
   z.object({
     type: z.literal("downloadAttachment"),
     url: z

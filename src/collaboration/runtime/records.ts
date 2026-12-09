@@ -208,6 +208,8 @@ function validateValue(
     return null;
   }
   switch (property.type) {
+    case "attachment":
+      refuse(code);
     case "text":
       if (typeof value !== "string" || !wellFormed(value)) refuse(code);
       return value;

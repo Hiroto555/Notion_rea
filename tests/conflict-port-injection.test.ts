@@ -1091,6 +1091,44 @@ describe("conflict port injection — DI reaches actual root, panel and controls
     expect(legacyRequest).not.toHaveBeenCalled();
   });
 
+  it("shows both parent states when a record's parent is the only difference", async () => {
+    const props = {
+      conflict: {
+        inspect: vi.fn(async () => fullView()),
+        readCandidate: vi.fn(async ({side}: WorkspaceConflictCandidateTarget) => ({
+          ...snapshot(),
+          checkpointJson: JSON.stringify({
+            version: 2,
+            payload: {tables: {
+              pages: ["parent", "child"].map(id =>
+                [id, JSON.stringify({id, title: id, deletedAt: null})]),
+              record_memberships: [
+                ["parent", "db", 0, "{}", null],
+                ["child", "db", 1, "{}", side === "remote" ? "parent" : null],
+              ],
+            }},
+          }),
+        })),
+      } as unknown as WorkspaceConflictPort,
+      capabilities: {read: vi.fn(async () => null)} as unknown as CapabilitiesReadPort,
+    };
+    const click = (label: string) => {
+      rerender();
+      const [button] = findAll(WorkspaceConflictPanel(props),
+        node => node.type === "button" && textOf(node) === label);
+      (button.props!.onClick as () => void)();
+    };
+    resetHooks();
+    click("競合候補");
+    await tick();
+    click("移行済みDBレコードを比較");
+    await tick();
+    rerender();
+    const result = textOf(WorkspaceConflictPanel(props));
+    expect(result).toContain("ローカル: child · 通常 · DB db · 位置 1 · 親レコード: なし");
+    expect(result).toContain("リモート: child · 通常 · DB db · 位置 1 · 親レコード: parent");
+  });
+
   it("reaches the existing model through the bridge — decision.status is invoked by mount refresh", async () => {
     const decision = {
       status: vi.fn(async () => idleDecisionView()),

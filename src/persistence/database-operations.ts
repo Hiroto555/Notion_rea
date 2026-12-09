@@ -65,7 +65,7 @@ export function commitDatabaseOperation(store: Store, input: DatabaseOperation):
         requireOwner(store, page, command.revision);
         if (command.kind === "createRecord") {
           validateInitialValues(page.database!.properties, command.values);
-          const record = records.createInTransaction(page.id, command.title, command.values as Record<string, FilterValue>);
+          const record = records.createInTransaction(page.id, command.title, command.values as Record<string, FilterValue>, command.parent);
           outcome = {...result(operation, hash, "applied"), page: store.get(record.pageId), record,
             database: records.databaseProjection(page.id)};
         } else {
@@ -103,6 +103,9 @@ function preserveProperties(before: DatabaseSettings, after: DatabaseSettings) {
   for (const property of before.properties)
     if (canonicalOperation(next.get(property.id)) !== canonicalOperation(property))
       throw new Error("既存プロパティの削除・変更はこの保存経路ではできません。");
+  const existing = new Set(before.properties.map((property) => property.id));
+  if (after.properties.some((property) => property.type === "attachment" && !existing.has(property.id)))
+    throw new Error("添付列はプロパティの編集から追加してください。");
 }
 function validateInitialValues(properties: DatabaseSettings["properties"], values: Record<string, FilterValue | null>) {
   for (const [key, value] of Object.entries(values)) {
