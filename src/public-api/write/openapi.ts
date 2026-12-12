@@ -35,7 +35,9 @@ export function publicWriteOpenApi() {
         },
         ...(patch ? [{
           in: "header", name: "If-Match", required: true, schema: z.toJSONSchema(ifMatch),
-          description: "One strong write ETag (not a public projection ETag). Weak validators never match.",
+          description: "One strong write ETag. For existing items or after 412, send an unconditional page or " +
+            "records GET with Folio-Write-Target: <id>. Use Folio-Write-ETag from the response containing " +
+            "that item, not the public projection ETag. Requires both read and write access.",
         }] : []),
       ],
       requestBody: { required: true, content: json(body) },
