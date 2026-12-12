@@ -66,6 +66,7 @@ import {
 import type { BackupPreview, BackupRestored } from "../shared/workspace-backup";
 import { SearchResults } from "./SearchPanel";
 import { exportMarkdown, importMarkdown } from "../document-io/markdown";
+import { NotionImportPreviewButton } from "./NotionImportPreviewPanel";
 import { Editor as CoreEditor } from "@tiptap/core";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -2855,6 +2856,7 @@ export function App({
                 <Upload size={16} />
                 インポート
               </button>
+              <NotionImportPreviewButton />
               <button
                 title="削除したページを復元"
                 onClick={() => setDialog("trash")}
