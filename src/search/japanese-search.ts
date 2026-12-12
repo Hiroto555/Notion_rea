@@ -27,16 +27,23 @@ function fold(cluster: string): string {
 
 type OffsetChange = SearchRange & { keyStart: number; keyEnd: number };
 
-function indexText(text: string) {
+export function segmentSearchText(text: string) {
   // Spacing voice marks otherwise become a space plus a combining mark in NFKC.
   // Replacing them before segmentation preserves the original UTF-16 offsets.
   const joined = text.replace(
     /([ぁ-ゖァ-ヺｦ-ﾝゝヽ])([゛゜])/g,
     (_, base, mark) => base + (mark === "゛" ? "\u3099" : "\u309a"),
   );
-  let key = "";
+  return graphemes.segment(joined);
+}
+
+function indexText(text: string) {
   const changes: OffsetChange[] = [];
-  for (const { segment, index } of graphemes.segment(joined)) {
+  // Ordinary page text folds one unit at a time without an offset map.
+  if (/^[\x20-\x7e\n\tぁ-ゖァ-ヺー一-鿿、。　！-～]*$/u.test(text))
+    return { key: fold(text), changes };
+  let key = "";
+  for (const { segment, index } of segmentSearchText(text)) {
     const folded = fold(segment);
     // Single-unit runs need no map. Even equal-length emoji must stay whole.
     if (segment.length !== 1 || folded.length !== 1) {
@@ -87,6 +94,7 @@ function* occurrences(
 function originalRanges(
   { key, changes }: ReturnType<typeof indexText>,
   parts: readonly string[],
+  windowSize = Infinity,
 ): SearchRange[] {
   // Matches arrive in order, so advance through the sparse map only once.
   let next = 0;
@@ -105,6 +113,7 @@ function originalRanges(
   const ranges: SearchRange[] = [];
   for (const match of occurrences(key, parts)) {
     const start = offset(match.start, false);
+    if (ranges.length && start >= ranges[0].start + windowSize) break;
     const end = offset(match.end - 1, true);
     const previous = ranges.at(-1);
     // Several normalized hits can belong to the same expanded grapheme.
@@ -117,6 +126,18 @@ function originalRanges(
   return ranges;
 }
 
+function queryParts(query: string) {
+  const term = indexText(query.trim()).key;
+  return term ? term.split(productPattern) : null;
+}
+
+/** Compile once for a ranked scan that can skip lower-priority fields. */
+export function compileJapaneseSearch(query: string) {
+  const parts = queryParts(query);
+  return (text: string, windowSize?: number): SearchRange[] =>
+    parts && text ? originalRanges(indexText(text), parts, windowSize) : [];
+}
+
 /** A read-only snapshot of caller-authorized fields. Rebuild after edits or access changes. */
 export function createJapaneseSearchIndex(
   sources: readonly JapaneseSearchSource[],
@@ -127,9 +148,8 @@ export function createJapaneseSearchIndex(
   }));
   return {
     search(query: string): JapaneseSearchHit[] {
-      const term = indexText(query.trim()).key;
-      if (!term) return [];
-      const parts = term.split(productPattern);
+      const parts = queryParts(query);
+      if (!parts) return [];
       const hits: JapaneseSearchHit[] = [];
       for (const { source, indexed } of entries) {
         const ranges = originalRanges(indexed, parts);

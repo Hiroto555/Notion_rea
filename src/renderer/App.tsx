@@ -65,6 +65,7 @@ import {
 } from "./workspace-backup/backup-write-hold";
 import type { BackupPreview, BackupRestored } from "../shared/workspace-backup";
 import { SearchResults } from "./SearchPanel";
+import type { SearchResultPage } from "../shared/search-snippet";
 import { exportMarkdown, importMarkdown } from "../document-io/markdown";
 import { Editor as CoreEditor } from "@tiptap/core";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -255,7 +256,7 @@ export function App({
     [inspector, setInspector] = useState(false),
     [dialog, setDialog] = useState<Dialog>(null),
     [query, setQuery] = useState(""),
-    [results, setResults] = useState<Page[]>([]),
+    [results, setResults] = useState<SearchResultPage[]>([]),
     [searchIndex, setSearchIndex] = useState(0),
     [menu, setMenu] = useState(false),
     [iconMenu, setIconMenu] = useState(false),
@@ -1383,11 +1384,17 @@ export function App({
     setDialog("search");
     setSearchIndex(0);
   }
+  function commitSearchQuery(value: string) {
+    if (value === query) return;
+    setQuery(value);
+    setResults([]);
+    setSearchIndex(0);
+  }
   useEffect(() => {
     if (dialog !== "search" && dialog !== "link") return;
     const seq = ++querySeq.current;
     let cancelled = false;
-    void api<Page[]>({ type: "search", query })
+    void api<SearchResultPage[]>({ type: "search", query })
       .then((r) => {
         if (!cancelled && seq === querySeq.current) {
           setResults(r);
@@ -3968,6 +3975,7 @@ export function App({
               <div className="search-input">
                 <Search size={20} />
                 <input
+                  key={dialog}
                   data-initial-focus
                   aria-label="検索キーワード"
                   placeholder={
@@ -3975,11 +3983,12 @@ export function App({
                       ? "リンクするページを検索、またはURLを入力…"
                       : "ページや本文を検索…"
                   }
-                  value={query}
+                  defaultValue={query}
+                  maxLength={dialog === "search" ? 500 : undefined}
+                  onCompositionEnd={(e) => commitSearchQuery(e.currentTarget.value)}
                   onChange={(e) => {
-                    setQuery(e.target.value);
-                    setResults([]);
-                    setSearchIndex(0);
+                    if (!composing(e.nativeEvent as InputEvent, composition.current))
+                      commitSearchQuery(e.currentTarget.value);
                   }}
                   onKeyDown={(e) => {
                     if (
@@ -4031,7 +4040,7 @@ export function App({
               )}
               {dialog === "search" && (
                 <CommandPaletteHeaderExtras
-                  query={query}
+                  query={query.trim()}
                   recentPages={recentPages}
                   searchKind={searchKind}
                   searchSort={searchSort}
@@ -4048,7 +4057,7 @@ export function App({
                 />
               )}
               <div className="menu-caption">
-                {query ? "検索結果" : "すべてのページ"}
+                {query.trim() ? "検索結果" : "すべてのページ"}
               </div>
               {webLink && (
                 <button

@@ -38,6 +38,101 @@ function page(overrides: Partial<Page> & Pick<Page, "id">): Page {
 }
 
 describe("R7 ranked contextual search", () => {
+  it.each(["ﾌｫﾘｵ", "フォリオ", "ふぉりお", "Ｆｏｌｉｏ"])(
+    "ranks the same pages and renders original title, body and property spans for %s",
+    (query) => {
+      const pages = [
+        page({
+          id: "body",
+          doc: textDoc("前".repeat(100) + "👩🏽‍💻ふぉりおﾌｫﾘｵ・Ｆｏｌｉｏ"),
+        }),
+        page({ id: "inside", title: "【フォリオ】Folio" }),
+        page({ id: "prefix", title: "ﾌｫﾘｵ案" }),
+        page({ id: "exact", title: "Ｆｏｌｉｏ" }),
+        page({ id: "record", title: "レコード" }),
+        page({ id: "deleted", title: "Folio", deletedAt: 1 }),
+        page({
+          id: "broken",
+          documentError: "未対応",
+          doc: textDoc("フォリオ"),
+        }),
+      ];
+      const results = searchPages(
+        pages,
+        query,
+        new Map([["record", "担当：ふぉりお"]]),
+      );
+      expect(results.map((result) => result.id)).toEqual([
+        "exact",
+        "prefix",
+        "inside",
+        "body",
+        "record",
+      ]);
+      const markup = renderToStaticMarkup(
+        createElement(SearchResults, {
+          results,
+          query,
+          searchIndex: 0,
+          onSelect: () => undefined,
+        }),
+      );
+      expect(markup).toContain("<strong><mark>Ｆｏｌｉｏ</mark></strong>");
+      expect(markup).toContain("<strong><mark>ﾌｫﾘｵ</mark>案</strong>");
+      expect(markup).toContain("【<mark>フォリオ</mark>】<mark>Folio</mark>");
+      expect(markup).toContain(
+        "👩🏽‍💻<mark>ふぉりお</mark><mark>ﾌｫﾘｵ</mark>・<mark>Ｆｏｌｉｏ</mark>",
+      );
+      expect(markup).toContain("担当：<mark>ふぉりお</mark>");
+      expect(pages.every((p) => !("searchMatch" in p))).toBe(true);
+    },
+  );
+
+  it("maps literal punctuation, contractions and expanded symbols without matching synthetic ellipses", () => {
+    const text = "前".repeat(100) + "ｶﾞ＋[１].*㍿・か\u3099+[1].*株式会社";
+    const match = buildSnippet(text, "が+[1].*株式会社")!;
+    expect(
+      match.ranges.map(({ start, end }) => match.snippet.slice(start, end)),
+    ).toEqual(["ｶﾞ＋[１].*㍿", "か\u3099+[1].*株式会社"]);
+    const dots = buildSnippet("前".repeat(90) + "…" + "後".repeat(90), "…")!;
+    expect(dots.ranges).toEqual([{ start: 31, end: 32 }]);
+  });
+
+  it("keeps clusters intact at both snippet edges and inside a highlight", () => {
+    const text =
+      "前".repeat(50) +
+      "👨‍👩‍👧" +
+      "左".repeat(28) +
+      "👩🏽‍💻" +
+      "右".repeat(51) +
+      "🇯🇵" +
+      "後".repeat(50);
+    const match = buildSnippet(text, "💻")!;
+    expect(match.snippet).toBe(
+      "…" + "左".repeat(28) + "👩🏽‍💻" + "右".repeat(51) + "…",
+    );
+    expect(match.ranges).toEqual([{ start: 29, end: 36 }]);
+  });
+
+  it("shows a grapheme-safe unmarked preview for a blank input", () => {
+    const query = "　 ";
+    const results = searchPages(
+      [page({ id: "empty", doc: textDoc("前".repeat(84) + "👩🏽‍💻") })],
+      query,
+    );
+    const markup = renderToStaticMarkup(
+      createElement(SearchResults, {
+        results,
+        query,
+        searchIndex: 0,
+        onSelect: () => undefined,
+      }),
+    );
+    expect(markup).toContain('aria-label="すべてのページ"');
+    expect(markup).toContain("<small>" + "前".repeat(84) + "</small>");
+    expect(markup).not.toContain("<mark>");
+  });
+
   it("ranks exact title, title prefix, other title, then newer body matches", () => {
     const body = page({
       id: "body",
@@ -114,9 +209,7 @@ describe("R7 ranked contextual search", () => {
     expect(match?.snippet.startsWith("…")).toBe(true);
     expect(match?.snippet).toContain("秘密のキーワード");
     expect(
-      match?.ranges.map((range) =>
-        match.snippet.slice(range.start, range.end),
-      ),
+      match?.ranges.map((range) => match.snippet.slice(range.start, range.end)),
     ).toContain("秘密のキーワード");
   });
 
@@ -222,9 +315,7 @@ describe("R7 ranked contextual search", () => {
 
     expect(match?.kind).toBe("body");
     expect(
-      match?.ranges.map((range) =>
-        match.snippet.slice(range.start, range.end),
-      ),
+      match?.ranges.map((range) => match.snippet.slice(range.start, range.end)),
     ).toEqual(["alpha", "ALPHA", "Alpha"]);
   });
 

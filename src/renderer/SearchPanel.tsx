@@ -1,11 +1,17 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { segmentSearchText } from "../search/japanese-search";
 import { textOf } from "../shared/types";
 import type {
   SearchRange,
   SearchResultPage,
 } from "../shared/search-snippet";
 import "./search-panel.css";
+
+function bodyPreview(text: string) {
+  if (text.length <= 85) return text;
+  return text.slice(0, segmentSearchText(text).containing(85)?.index ?? 85);
+}
 
 function Highlighted({
   text,
@@ -45,7 +51,7 @@ export function SearchResults({
     <div
       className="search-results"
       role="group"
-      aria-label={query ? "検索結果" : "すべてのページ"}
+      aria-label={query.trim() ? "検索結果" : "すべてのページ"}
     >
       {results.length ? (
         results.map((p, i) => {
@@ -93,7 +99,7 @@ export function SearchResults({
             );
           } else {
             detail =
-              matchDetail ?? (textOf(p.doc).slice(0, 85) || "空のページ");
+              matchDetail ?? (bodyPreview(textOf(p.doc)) || "空のページ");
           }
           return (
             <button
