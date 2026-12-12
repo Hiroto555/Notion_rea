@@ -217,3 +217,22 @@ it("repairs only an emoji clipped at the legacy tag limit without rewriting the 
     store.close();
   }
 });
+
+it("keeps distinct clipped tags separate across pages, even with an existing replacement character", async () => {
+  const { entries, owners, source } = legacy();
+  const store = openSqliteMetadata(":memory:");
+  try {
+    const prefix = "x".repeat(31);
+    const a = normalizeTag(prefix + "\u{1f600}");
+    const b = normalizeTag(prefix + "\u{1f900}");
+    const valid = prefix + "\ufffd";
+    entries.set(tags, JSON.stringify({ root: [a, b], child: [valid, b] }));
+    const { pageMetadata } = await migrateWorkspaceMetadata(store, owners, source);
+    const [child, root] = pageMetadata;
+    expect(child.tags![0]).toBe(valid);
+    expect(child.tags![1]).toBe(root.tags![1]);
+    expect(new Set([...child.tags!, ...root.tags!]).size).toBe(3);
+  } finally {
+    store.close();
+  }
+});

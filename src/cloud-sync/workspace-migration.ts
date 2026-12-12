@@ -33,11 +33,41 @@ function pageMap(source: LegacyUi, key: string) {
   return new Map(Object.entries(map));
 }
 
-function legacyTags(value: unknown) {
-  if (!Array.isArray(value)) return value;
+function legacyTags(source: LegacyUi, pages: WorkspaceOwners["pages"]) {
+  const tags = pageMap(source, "folio.page-tags.v1");
+  const used = new Set<string>();
+  const clipped = new Set<string>();
   // The old editor slices at 32 UTF-16 units, occasionally splitting a pair.
-  return value.map(tag => typeof tag === "string" && tag.length === 32
-    ? tag.replace(/[\ud800-\udbff]$/, "\ufffd") : tag);
+  for (const { id } of pages) {
+    const list = tags.get(id);
+    if (!Array.isArray(list)) continue;
+    for (const tag of list) {
+      if (typeof tag !== "string") continue;
+      if (tag.length === 32 && /[\ud800-\udbff]$/.test(tag)) clipped.add(tag.toLowerCase());
+      else used.add(tag.toLowerCase());
+    }
+  }
+  // Reserve valid names first. Assign a stable, single-unit suffix per clipped
+  // tag across all pages, using private-use units only for collisions.
+  const suffixes = new Map<string, string>();
+  for (const tag of [...clipped].sort()) {
+    const prefix = tag.slice(0, -1);
+    let suffix = "\ufffd";
+    for (let i = 0xe000; used.has(prefix + suffix); i++) {
+      if (i > 0xf8ff) throw new Error("Ambiguous clipped tag");
+      suffix = String.fromCharCode(i);
+    }
+    used.add(prefix + suffix);
+    suffixes.set(tag, suffix);
+  }
+  for (const { id } of pages) {
+    const list = tags.get(id);
+    if (Array.isArray(list)) tags.set(id, list.map(tag => {
+      const suffix = typeof tag === "string" && suffixes.get(tag.toLowerCase());
+      return suffix ? tag.slice(0, -1) + suffix : tag;
+    }));
+  }
+  return tags;
 }
 
 function referencedBlocks(pages: WorkspaceOwners["pages"]) {
@@ -70,13 +100,13 @@ function collect(owners: WorkspaceOwners, source: LegacyUi) {
     return { pageId, formulas, relations };
   });
   const covers = pageMap(source, "folio.page-covers.v1");
-  const tags = pageMap(source, "folio.page-tags.v1");
+  const tags = legacyTags(source, owners.pages);
   const comments = pageMap(source, "folio.page-comments.v1");
   const pageMetadata = owners.pages.flatMap(({ id }) =>
     covers.has(id) || tags.has(id) || comments.has(id) ? [{
       pageId: id,
       ...(covers.has(id) && { coverPreset: covers.get(id) }),
-      ...(tags.has(id) && { tags: legacyTags(tags.get(id)) }),
+      ...(tags.has(id) && { tags: tags.get(id) }),
       ...(comments.has(id) && { comments: comments.get(id) }),
     }] : []);
   const blocks = read(source, "folio.synced-blocks.v1", []);
