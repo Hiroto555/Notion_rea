@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { entityIndex, targetKey, validateCloudState } from "../cloud-sync/diff";
+import { entityIndex, targetKey, validateCloudState, type CloudEntity } from "../cloud-sync/diff";
 import { projectPublicPage } from "../publish/projection";
 import { resourceId, type AuthorizedRead, type PersonalToken, type Resource } from "./contract";
 
@@ -43,7 +43,7 @@ export function projectRead(target: ReadTarget, token: PersonalToken, access: Au
       const source = page(current);
       if (!source || source.deletedAt !== null || !access.pageIds.has(current)) break;
       path.push(current);
-      const member = lookup("members", current)?.value;
+      const member: CloudEntity["value"] | undefined = lookup("members", current)?.value;
       current = member && "databasePageId" in member
         ? member.parentRecordId ?? member.databasePageId : source.parentId;
     }
