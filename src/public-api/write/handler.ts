@@ -127,7 +127,7 @@ async function write(request: Request, host: WriteHost, action: WriteAction, seg
   if (body instanceof Response) return body;
   let id: string;
   try {
-    id = "parentId" in body ? body.parentId : writeId.parse(decodeURIComponent(segment ?? ""));
+    id = writeId.parse("parentId" in body ? body.parentId : decodeURIComponent(segment ?? ""));
   } catch {
     return failure("invalid_request");
   }
