@@ -57,7 +57,7 @@ async function parseBody(request: Request, action: WriteAction) {
   }
 }
 
-type Attempt = Input & { operationId: string; fingerprint: string; condition: string | null };
+type Attempt = Input & { operationId: string; sessionId: string; fingerprint: string; condition: string | null };
 
 async function apply(tx: WriteTransaction, token: WriteToken, attempt: Attempt, now: number) {
   if (!Number.isSafeInteger(now) || now < 0) return failure("unavailable");
@@ -88,7 +88,7 @@ async function apply(tx: WriteTransaction, token: WriteToken, attempt: Attempt, 
     const current = writeETag(token, { id, revision: target.revision });
     if (condition !== current) return failure("precondition_failed", { ETag: current });
   }
-  const command = commandFor(attempt, target, tx.nodes, operationId);
+  const command = commandFor(attempt, target, tx.nodes, operationId, attempt.sessionId);
   if (!command) return failure("invalid_request");
   const outcome = await tx.dispatch(command);
   if (outcome === "conflict" && !create) return failure("precondition_failed");
@@ -131,10 +131,11 @@ async function write(request: Request, host: WriteHost, action: WriteAction, seg
   } catch {
     return failure("invalid_request");
   }
-  const operationId = digest(canonical(["write/v1", token.workspaceId, token.epoch, token.userId, token.tokenId, key.data]));
+  const sessionId = digest(canonical(["write/v1", token.workspaceId, token.epoch, token.userId, token.tokenId]));
+  const operationId = digest(canonical([sessionId, key.data]));
   const fingerprint = digest(canonical([operationId, action, id, condition, body]));
   return await host.transact(token, operationId, tx =>
-    apply(tx, token, { action, id, body, operationId, fingerprint, condition }, host.now?.() ?? Date.now())) ?? unauthorized();
+    apply(tx, token, { action, id, body, operationId, sessionId, fingerprint, condition }, host.now?.() ?? Date.now())) ?? unauthorized();
 }
 
 /** Server adapter only. No listener, storage or credentials are configured by default. */

@@ -34,9 +34,9 @@ export function targetKind(action: WriteAction) {
 }
 
 export function commandFor(input: Input, target: WriteNode, nodes: ReadonlyMap<string, WriteNode>,
-  operationId: string): WriteCommand | null {
+  operationId: string, sessionId: string): WriteCommand | null {
   const { action, id, body: { title, values } } = input;
-  const identity = { operationId, sessionId: operationId, seq: 1 };
+  const identity = { operationId, sessionId, seq: 1 };
   const revision = target.revision;
   if (action === "createPage") {
     return { type: "page:commit", operation: pageOperationSchema.parse({
@@ -58,7 +58,9 @@ export function commandFor(input: Input, target: WriteNode, nodes: ReadonlyMap<s
     }) };
   }
   return { type: "save:commit", operation: saveOperationSchema.parse({
-    ...identity, pageId: id, databasePageId: target.kind === "record" ? target.databasePageId : null,
+    // A later revision in this token's lane can retire the previous full save snapshot.
+    operationId, sessionId, seq: revision + 1, pageId: id,
+    databasePageId: target.kind === "record" ? target.databasePageId : null,
     revision, patch: title === undefined ? {} : { title }, ...(values && { values }),
   }) };
 }

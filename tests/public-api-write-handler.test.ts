@@ -181,6 +181,9 @@ it("uses the database and save lanes for cells, clear, title and owner binding, 
   expect((await send(path, { values: { done: false } }, "cells", tag)).status).toBe(409);
   expect(store.load().records).toMatchObject([{ title: "新", revision: 2, values: { estimate: 3, done: true } }]);
   expect(store.load().records![0].values).not.toHaveProperty("note");
+  const snapshots = store.db.prepare(`SELECT count(*) AS n FROM save_receipts
+    WHERE json_extract(result_json,'$.pageId')=? AND json_type(result_json,'$.page')='object'`).get(id);
+  expect(snapshots?.n).toBe(1);
   expect(dispatch).toHaveBeenCalledTimes(3);
 });
 
