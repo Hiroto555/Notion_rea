@@ -82,14 +82,26 @@ function referencedBlocks(pages: Page[]) {
 
 
 export function collectLegacyMetadata(
-  pages: Page[], registered: Iterable<string>, source: LegacyUi, scopedBlocks = false,
+  pages: Page[], registered: Iterable<string>, source: LegacyUi, host?: "desktop" | "web",
 ) {
+  // The old UI never cleaned links on permanent deletion. Only normal
+  // workspace loads have a complete page inventory; cloud imports stay strict.
+  const existing = host && new Set(pages.map(page => page.id));
   const databases = Array.from(registered, pageId => {
     const formulas = read(source, "folio.db-formulas.v1:" + pageId, []);
     const relations = relationConfig.parse(read(source, "folio.db-relations.v1:" + pageId, emptyRelationConfig()));
     // The editor removes a relation and its rollups but leaves its link map.
     const active = new Set(relations.relations.map(column => column.id));
     for (const key of Object.keys(relations.links)) if (!active.has(key)) delete relations.links[key];
+    if (existing) {
+      for (const links of Object.values(relations.links)) {
+        for (const [sourceId, targets] of Object.entries(links)) {
+          if (!existing.has(sourceId)) delete links[sourceId];
+          else links[sourceId] = targets.filter(id => existing.has(id));
+        }
+      }
+      relations.rollups = relations.rollups.filter(row => !row.propertyDatabaseId || existing.has(row.propertyDatabaseId));
+    }
     return { pageId, formulas, relations };
   });
   const covers = pageMap(source, "folio.page-covers.v1");
@@ -104,7 +116,7 @@ export function collectLegacyMetadata(
     }] : []);
   const blocks = read(source, "folio.synced-blocks.v1", []);
   if (!Array.isArray(blocks)) throw new Error("Invalid legacy block list");
-  const referenced = scopedBlocks || !blocks.length ? undefined : referencedBlocks(pages);
+  const referenced = host === "web" || !blocks.length ? undefined : referencedBlocks(pages);
   return metadata.parse({
     databases, pageMetadata,
     syncedBlocks: referenced ? blocks.filter(block => referenced.has(block?.id)) : blocks,

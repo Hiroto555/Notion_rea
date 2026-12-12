@@ -51,7 +51,7 @@ export class WorkspaceMetadataSession {
     ]));
     const data = collectLegacyMetadata(snapshot.pages, owners, {
       workspaceId: id, getItem: key => source.getItem(key), confirmedEmpty,
-    }, webId !== undefined);
+    }, webId === undefined ? "desktop" : "web");
     this.error = "";
     this.workspaceId = id;
     this.revision = 0;

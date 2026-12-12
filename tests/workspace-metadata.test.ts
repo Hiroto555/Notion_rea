@@ -127,7 +127,8 @@ it.each(["SQLite", "IndexedDB"])("%s: 見積を移行・再編集し、再起動
   const formula = { id: "fx", name: "金額", expression: 'prop("単価") * prop("数量")' };
   await f.seed("folio.db-formulas.v1:" + b, [formula]);
   await f.seed("folio.db-relations.v1:" + a, {
-    relations: [{ id: "rel", name: "明細" }], links: { rel: { [project.pageId]: [item.pageId] } },
+    relations: [{ id: "rel", name: "明細" }],
+    links: { rel: { [project.pageId]: [item.pageId, "purged-target"], "purged-source": [item.pageId] } },
     rollups: [{ id: "sum", name: "集計", relationColumnId: "rel", propertyDatabaseId: b, propertyKey: "qty", aggregation: "sum" }],
   });
   await f.seed("folio.page-tags.v1", { [a]: ["見積"], other: ["別環境"] });
@@ -143,6 +144,7 @@ it.each(["SQLite", "IndexedDB"])("%s: 見積を移行・再編集し、再起動
   expect(await concurrent.flush()).toBe(true);
   const initial = await f.load();
   expect(JSON.parse(initial.settings[metadataKey]).revision).toBe(1);
+  expect(session.database(a).value.relations.links.rel).toEqual({ [project.pageId]: [item.pageId] });
   expect(evaluateFormula(session.database(b).value.formulas[0].expression, settings.properties, item)).toEqual({ ok: true, value: 3600 });
   const unpause = f.interrupt(true);
   session.database(b).update(prev => ({ ...prev, formulas: [{ ...formula, expression: formula.expression + " - 100" }] }));
