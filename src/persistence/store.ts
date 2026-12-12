@@ -1,6 +1,7 @@
 import { purgeTrash } from "./purge-trash";
 import { assertRecordAttachment } from "./assets";
 import { WorkspaceLimitSettings } from "./workspace-limit-settings";
+import { metadataKey, prepareMetadataSave, validateMetadata } from "../shared/workspace-metadata";
 import { searchPages } from "./search-query";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
@@ -1521,6 +1522,30 @@ export class Store {
         return this.restore(r.id);
       }
       case "purgeTrash": return purgeTrash(this, r.id, r.expected);
+      case "workspace:metadata":
+        return this.transaction(() => {
+          const setting = this.db.prepare("SELECT value FROM settings WHERE key=?");
+          const workspaceId = setting.get("folio.recovery.workspaceId")?.value;
+          const raw = setting.get(metadataKey)?.value as string | undefined;
+          const save = prepareMetadataSave(workspaceId, raw, r, data => {
+            const pages = new Map<string, Pick<Page, "database">>();
+            for (const { id } of this.db.prepare("SELECT id FROM pages").all())
+              pages.set(String(id), { database: null });
+            const members = new Map<string, { databasePageId: string }>();
+            if (data.databases.length) {
+              for (const { database_page_id } of this.db.prepare("SELECT database_page_id FROM record_databases").all()) {
+                const owner = this.get(String(database_page_id));
+                if (!owner.documentError) pages.set(owner.id, owner);
+              }
+              for (const row of this.db.prepare("SELECT page_id, database_page_id FROM record_memberships").all())
+                members.set(String(row.page_id), { databasePageId: String(row.database_page_id) });
+            }
+            validateMetadata(data, pages, members);
+          });
+          if (save.value) this.db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+            .run(metadataKey, save.value);
+          return save.result;
+        });
       case "setting":
         this.db
           .prepare(

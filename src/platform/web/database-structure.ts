@@ -5,6 +5,7 @@ import {
   type PropertyPreviewRequest, type PropertyPreviewResult,
 } from "../../shared/property-operation";
 import { planPropertyChange } from "../../shared/property-plan";
+import { metadataKey, removesRollupSource } from "../../shared/workspace-metadata";
 import { canonicalOperation, operationFingerprint } from "../../shared/save-contract";
 import { databaseDataSchema, databaseSettingsSchema, isDocument, type Page } from "../../shared/types";
 import { idbRequest, type StoreName } from "./indexeddb";
@@ -111,7 +112,12 @@ export function structuralHandlers(run: Run, withReceipt: WithReceipt) {
         if (!(error instanceof PageInputError)) throw error;
         errorText = message(error);
       }
-      return withReceipt(captured, archiveStores, propertyResult, async (tx, op, hash) => {
+      return withReceipt(captured, [...archiveStores, "settings"], propertyResult, async (tx, op, hash) => {
+        if (change.kind === "remove") {
+          const entry = await idbRequest(tx.objectStore("settings").get(metadataKey));
+          if (removesRollupSource(entry?.value, databasePageId, key => key === change.propertyId))
+            refuse("この列を参照するロールアップを先に削除してください。");
+        }
         if (!prepared) refuse(errorText ?? "列変更のプレビューを確認できません。");
         const { source, preview } = prepared;
         if (!preview.ok || !preview.command) refuse(preview.issues.map((issue) => issue.message).join("\n"));
@@ -218,6 +224,9 @@ export async function restoreDatabaseVersion(tx: IDBTransaction, id: string, ver
   const parsed = databaseDataSchema.safeParse(version.database);
   if (!parsed.success) refuse("完全な DB 履歴がありません。");
   const { rows: legacyRows, ...settings } = parsed.data;
+  const metadata = await idbRequest(tx.objectStore("settings").get(metadataKey));
+  if (removesRollupSource(metadata?.value, id, key => !settings.properties.some(p => p.id === key)))
+    refuse("この履歴にはロールアップが参照する列がありません。");
   if (legacyRows.length && !version.legacy) refuse("旧レコードの対応を確認できません。");
   const now = Date.now();
   const changed: { page: Page; member: Member; old?: (typeof rows)[number] }[] = [];

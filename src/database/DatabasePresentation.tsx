@@ -66,9 +66,6 @@ import {
 import {
   evaluateFormula,
   formatFormulaResult,
-  loadFormulaColumns,
-  saveFormulaColumns,
-  type FormulaColumnDef,
 } from "./formula-engine";
 import { mapCsvToRecords, toCreateRecordInput } from "./csv-import";
 import { suggestFormulaPresets } from "./formula-presets";
@@ -82,8 +79,7 @@ import {
   computeRollupValue,
   getLinkedIds,
   linkRelationRecord,
-  loadRelationConfig,
-  saveRelationConfig,
+  emptyRelationConfig,
   unlinkRelationRecord,
   type DatabaseRelationConfig,
   type RelatedItem,
@@ -96,6 +92,7 @@ import { PropertyField } from "./PropertyField";
 import { cardExcerpt } from "./card-excerpt";
 import "./database.css";
 import "./card-excerpt.css";
+import type { DatabaseMetadataEditor } from "../renderer/workspace-metadata-session";
 
 const VIEW_ICONS = {
   table: Table2,
@@ -106,6 +103,7 @@ const VIEW_ICONS = {
 } as const;
 
 export type DatabasePresentationComponentProps = DatabasePresentationProps & {
+  metadata?: DatabaseMetadataEditor;
   /**
    * Pending contract addition: the projection has no database identity when it
    * has no records. Core can pass the owning page id for display memory.
@@ -717,6 +715,7 @@ function useRecordBranches() {
 }
 
 function EditableDatabasePresentation({
+  metadata,
   hideNavigation = false, recordBodies, renderLiveTable, tableLayout, externalRelatedItems = [],
   externalPropertyGroups = [], onOpenRelatedItem,
   value,
@@ -771,15 +770,12 @@ function EditableDatabasePresentation({
   const [aggregations, setAggregations] = useState<
     Record<string, ColumnAggregation>
   >({});
-  const [formulaColumns, setFormulaColumns] = useState<FormulaColumnDef[]>(() =>
-    loadFormulaColumns(databaseId),
-  );
+  const formulaColumns = metadata?.value.formulas ?? [];
+  const [editingFormula, setEditingFormula] = useState<string>();
   const [formulaForm, setFormulaForm] = useState(false);
   const [formulaName, setFormulaName] = useState("");
   const [formulaExpr, setFormulaExpr] = useState("");
-  const [relationConfig, setRelationConfig] = useState<DatabaseRelationConfig>(() =>
-    loadRelationConfig(databaseId),
-  );
+  const relationConfig = metadata?.value.relations ?? emptyRelationConfig();
   const [relationForm, setRelationForm] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [relationName, setRelationName] = useState("");
@@ -791,16 +787,9 @@ function EditableDatabasePresentation({
     key: JSON.stringify([group.id, property.id]), label: group.name + " · " + property.name,
     databaseId: group.id, propertyId: property.id,
   })));
-  const updateRelationConfig = useCallback(
-    (updater: (prev: DatabaseRelationConfig) => DatabaseRelationConfig) => {
-      setRelationConfig((prev) => {
-        const next = updater(prev);
-        saveRelationConfig(databaseId, next);
-        return next;
-      });
-    },
-    [databaseId],
-  );
+  function updateRelationConfig(updater: (prev: DatabaseRelationConfig) => DatabaseRelationConfig) {
+    return metadata?.update(prev => ({ ...prev, relations: updater(prev.relations) }));
+  }
   const [importingCsv, setImportingCsv] = useState(false);
   const csvInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1393,17 +1382,26 @@ function EditableDatabasePresentation({
               className="r3-formula-th"
               title={fc.expression}
             >
-              <span className="r3-formula-badge">fx</span> {fc.name}
+              <button type="button" aria-label={`計算列 ${fc.name} を編集`} onClick={() => {
+                setEditingFormula(fc.id);
+                setFormulaName(fc.name);
+                setFormulaExpr(fc.expression);
+                setFormulaForm(true);
+              }}>
+                <span className="r3-formula-badge">fx</span> {fc.name}
+              </button>
               <button
                 type="button"
                 className="r3-formula-remove"
                 aria-label={`計算列 ${fc.name} を削除`}
                 onClick={() => {
-                  const next = formulaColumns.filter(
-                    (item) => item.id !== fc.id,
-                  );
-                  setFormulaColumns(next);
-                  saveFormulaColumns(databaseId, next);
+                  void metadata?.update(prev => ({ ...prev, formulas: prev.formulas.filter(item => item.id !== fc.id) }));
+                  if (editingFormula === fc.id) {
+                    setEditingFormula(undefined);
+                    setFormulaForm(false);
+                    setFormulaName("");
+                    setFormulaExpr("");
+                  }
                 }}
               >
                 ×
@@ -1421,6 +1419,7 @@ function EditableDatabasePresentation({
                   updateRelationConfig((prev) => ({
                     ...prev,
                     relations: prev.relations.filter((r) => r.id !== rel.id),
+                    links: Object.fromEntries(Object.entries(prev.links).filter(([id]) => id !== rel.id)),
                     rollups: prev.rollups.filter(
                       (ru) => ru.relationColumnId !== rel.id,
                     ),
@@ -2108,6 +2107,7 @@ function EditableDatabasePresentation({
         <button
           type="button"
           title="式で値を自動計算する計算列を追加"
+          disabled={!metadata}
           onClick={() => setFormulaForm((open) => !open)}
         >
           fx 計算列
@@ -2115,6 +2115,7 @@ function EditableDatabasePresentation({
         <button
           type="button"
           title="レコード同士の関連付け（リレーション）と集計（ロールアップ）列を追加"
+          disabled={!metadata}
           onClick={() => setRelationForm((open) => !open)}
         >
           ↗ リレーション
@@ -2592,13 +2593,12 @@ function EditableDatabasePresentation({
               const name = relationName.trim();
               if (!name) return;
               const id = "rel_" + newId();
-              updateRelationConfig((prev) => ({
+              void updateRelationConfig((prev) => ({
                 ...prev,
                 relations: [...prev.relations, { id, name }],
-              }));
+              }))?.then(ok => { if (ok) setNotice(`リレーション列「${name}」を追加しました`); });
               setRelationName("");
               if (!rollupRelId) setRollupRelId(id);
-              setNotice(`リレーション列「${name}」を追加しました`);
             }}
           >
             <input
@@ -2618,10 +2618,10 @@ function EditableDatabasePresentation({
               onSubmit={(event) => {
                 event.preventDefault();
                 const name = rollupName.trim();
-                const relId = rollupRelId || relationConfig.relations[0]?.id;
+                const relId = relationConfig.relations.find(rel => rel.id === rollupRelId)?.id ?? relationConfig.relations[0]?.id;
                 if (!name || !relId) return;
                 const externalProperty = externalRollupProperties.find(p => p.key === rollupPropKey);
-                updateRelationConfig((prev) => ({
+                void updateRelationConfig((prev) => ({
                   ...prev,
                   rollups: [
                     ...prev.rollups,
@@ -2634,9 +2634,8 @@ function EditableDatabasePresentation({
                       aggregation: rollupAgg,
                     },
                   ],
-                }));
+                }))?.then(ok => { if (ok) setNotice(`ロールアップ列「${name}」を追加しました`); });
                 setRollupName("");
-                setNotice(`ロールアップ列「${name}」を追加しました`);
               }}
             >
               <input
@@ -2701,16 +2700,16 @@ function EditableDatabasePresentation({
             const name = formulaName.trim();
             const expression = formulaExpr.trim();
             if (!name || !expression) return;
-            const next = [
-              ...formulaColumns,
-              { id: "fx_" + newId(), name, expression },
-            ];
-            setFormulaColumns(next);
-            saveFormulaColumns(databaseId, next);
+            void metadata?.update(prev => ({
+              ...prev,
+              formulas: editingFormula
+                ? prev.formulas.map(item => item.id === editingFormula ? { ...item, name, expression } : item)
+                : [...prev.formulas, { id: "fx_" + newId(), name, expression }],
+            })).then(ok => { if (ok) setNotice(`計算列「${name}」を保存しました`); });
+            setEditingFormula(undefined);
             setFormulaName("");
             setFormulaExpr("");
             setFormulaForm(false);
-            setNotice(`計算列「${name}」を追加しました`);
           }}
         >
           <input
@@ -2729,12 +2728,13 @@ function EditableDatabasePresentation({
             required
           />
           <button type="submit" className="r3-primary">
-            追加
+            {editingFormula ? "更新" : "追加"}
           </button>
           <button
             type="button"
             onClick={() => {
               setFormulaForm(false);
+              setEditingFormula(undefined);
               setFormulaName("");
               setFormulaExpr("");
             }}

@@ -3,6 +3,7 @@ import { normalizeDatabaseData } from "../database/model";
 import { inspectLegacyRecords } from "./legacy-record-plan";
 import { RecordRepository } from "./record-repository";
 import type { Store } from "./store";
+import { metadataKey, removesRollupSource } from "../shared/workspace-metadata";
 
 /** Restore old database snapshots without replacing record documents.
  * Newer records not represented by a legacy mapping are never removed. */
@@ -47,6 +48,9 @@ export function restoreDatabaseVersion(
       inspectLegacyRecords(store.db).issues.length
     )
       throw new Error("未対応の履歴です。原本は保持されています。");
+    const metadata = store.db.prepare("SELECT value FROM settings WHERE key=?").get(metadataKey)?.value as string | undefined;
+    if (removesRollupSource(metadata, id, key => !normalized.data.properties.some(p => p.id === key)))
+      throw new Error("この履歴にはロールアップが参照する列がありません。");
     const legacy = !!store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='legacy_database_versions'").get() && !!store.db
       .prepare(
         "SELECT 1 FROM legacy_database_versions WHERE version_id=? AND database_page_id=?",

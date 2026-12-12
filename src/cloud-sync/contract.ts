@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { canonical } from "../collaboration/runtime/canonical";
-import { wellFormed } from "../collaboration/runtime/contract";
-import { resolveCoverPreset } from "../renderer/page-covers";
-import { normalizeTag } from "../renderer/page-tags";
+import { databaseId, metadata, rows, validateMetadata, workspaceIdSchema, MAX_ENTITY_BYTES, type Metadata } from "../shared/workspace-metadata";
+import { emptyRelationConfig } from "../database/relation-rollup";
+export { relationConfig, workspaceIdSchema, MAX_ENTITY_BYTES } from "../shared/workspace-metadata";
 import { assetReferences, imageMimeTypes, recordAttachmentUrls, safeDownloadName, sha256 } from "../platform/web/attachments";
 import { ATTACHMENT_MAX_BYTES } from "../shared/assets";
 import { assertRecordHierarchy } from "../shared/record-hierarchy";
@@ -10,7 +10,6 @@ import { operationFingerprint } from "../shared/save-contract";
 import { databaseDataSchema, isDocument, type Doc, type Page } from "../shared/types";
 
 export const CLOUD_FORMAT = "folio-cloud-content/v1";
-export const MAX_ENTITY_BYTES = 4 * 1024 * 1024;
 
 const id = z.string().min(1).max(500).refine(value => value !== "__proto__");
 const counter = z.number().int().nonnegative();
@@ -26,34 +25,6 @@ const page = z.strictObject({
   createdAt: counter, updatedAt: counter, revision: counter, deletedAt: counter.nullable(),
   recoveredFrom: z.strictObject({ pageId: id, recoveredAt: counter }).optional(),
 });
-const column = z.strictObject({ id, name: z.string().min(1) });
-export const relationConfig = z.strictObject({
-  relations: z.array(column),
-  links: z.record(id, z.record(id, z.array(id))),
-  rollups: z.array(column.extend({
-    relationColumnId: id, propertyKey: id, propertyDatabaseId: id.optional(),
-    aggregation: z.enum(["count", "count_unique", "sum", "avg", "min", "max", "percent_checked", "show_original"]),
-  })),
-});
-const databaseId = id.refine(value => value !== "unknown-database");
-const database = z.strictObject({
-  pageId: databaseId,
-  formulas: z.array(column.extend({ expression: z.string().refine(text => !!text.trim()) })),
-  relations: relationConfig,
-});
-const reply = z.strictObject({ id, body: z.string().refine(text => !!text.trim()), createdAt: counter });
-const comment = reply.extend({
-  pageId: id, quote: z.string().optional(), resolved: z.boolean(), replies: z.array(reply),
-});
-const pageMetadata = z.strictObject({
-  pageId: id,
-  coverPreset: z.string().refine(value => !!resolveCoverPreset(value)).optional(),
-  tags: z.array(z.string().min(1).refine(tag => normalizeTag(tag) === tag)).optional(),
-  comments: z.array(comment).optional(),
-});
-const syncedBlock = z.strictObject({
-  id, name: z.string().min(1), content: z.string(), updatedAt: counter,
-});
 const member = z.strictObject({
   pageId: id, databasePageId: id, parentRecordId: id.nullable(), position: z.number().int(), values: cells,
 });
@@ -67,16 +38,6 @@ const asset = z.strictObject({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
-// Check the input before a schema can coerce it. Detach nested Doc references
-// as well, so edits during asynchronous hashing cannot change the snapshot.
-function rows<T extends z.ZodType>(schema: T) {
-  return z.array(z.preprocess(row => JSON.parse(canonical(row, MAX_ENTITY_BYTES)), schema));
-}
-
-const metadata = z.strictObject({
-  databases: rows(database), pageMetadata: rows(pageMetadata), syncedBlocks: rows(syncedBlock),
-});
-export const workspaceIdSchema = id.refine(value => !!value.trim() && wellFormed(value));
 const workspaceMetadata = metadata.extend({
   format: z.literal("folio-workspace-metadata/v1"), workspaceId: workspaceIdSchema,
 });
@@ -149,42 +110,6 @@ function validateReferences(data: CloudContent) {
   validateMetadata(data, pages, members);
 }
 
-function validateMetadata(
-  data: z.infer<typeof metadata>,
-  pages: ReadonlyMap<string, Page>,
-  members: ReadonlyMap<string, { databasePageId: string }>,
-) {
-  for (const { pageId, tags, comments } of data.pageMetadata) {
-    requireContent(pages.has(pageId), "Unknown page metadata owner");
-    distinct((tags ?? []).map(tag => tag.toLowerCase()));
-    distinct((comments ?? []).map(comment => comment.id));
-    for (const comment of comments ?? []) {
-      requireContent(comment.pageId === pageId, "Wrong comment owner");
-      distinct(comment.replies.map(reply => reply.id));
-    }
-  }
-  for (const { pageId, formulas, relations } of data.databases) {
-    const settings = pages.get(pageId)?.database;
-    requireContent(settings, "Unknown database owner");
-    distinct([...settings.properties, ...formulas, ...relations.relations, ...relations.rollups].map(col => col.id));
-    const columns = new Set(relations.relations.map(col => col.id));
-    for (const [columnId, sources] of Object.entries(relations.links)) {
-      requireContent(columns.has(columnId), "Missing relation column");
-      for (const [source, targets] of Object.entries(sources)) {
-        requireContent(members.get(source)?.databasePageId === pageId, "Invalid relation source");
-        for (const target of distinct(targets)) requireContent(pages.has(target), "Missing relation target");
-      }
-    }
-    for (const rollup of relations.rollups) {
-      const target = pages.get(rollup.propertyDatabaseId ?? pageId)?.database;
-      requireContent(
-        columns.has(rollup.relationColumnId) && target &&
-          (rollup.propertyKey === "title" || target.properties.some(p => p.id === rollup.propertyKey)),
-        "Missing rollup dependency",
-      );
-    }
-  }
-}
 
 const metadataKinds = ["databases", "pageMetadata", "syncedBlocks"] as const;
 const kinds = ["pages", "databases", "members", "versions", "assets", "pageMetadata", "syncedBlocks"] as const;
@@ -217,6 +142,17 @@ export function workspaceOwnerIndex(owners: WorkspaceOwners) {
       "Invalid record membership");
   }
   return { registered, pages, members };
+}
+
+// New databases can have no local overrides. Cloud snapshots require an
+// explicit row per registration, even when every column list is empty.
+export function fromWorkspaceSettings(owners: WorkspaceOwners, data: Metadata): WorkspaceMetadata {
+  const known = new Set(data.databases.map(row => row.pageId));
+  const missing = owners.databases.filter(row => !known.has(row.pageId));
+  return readWorkspaceMetadata(owners, {
+    ...data, workspaceId: owners.workspaceId, format: "folio-workspace-metadata/v1",
+    databases: [...data.databases, ...missing.map(({ pageId }) => ({ pageId, formulas: [], relations: emptyRelationConfig() }))],
+  });
 }
 
 /** Bind local metadata to a single, consistent page/registration snapshot. */

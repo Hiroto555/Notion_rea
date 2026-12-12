@@ -1,4 +1,3 @@
-import { rendererUiStorage } from "../shared/renderer-ui-storage";
 export type RollupAggregation =
   | "count"
   | "count_unique"
@@ -49,7 +48,6 @@ export const ROLLUP_AGGREGATION_LABELS: Record<RollupAggregation, string> = {
   show_original: "一覧表示",
 };
 
-const STORAGE_PREFIX = "folio.db-relations.v1:";
 
 export function emptyRelationConfig(): DatabaseRelationConfig {
   return { relations: [], rollups: [], links: {} };
@@ -168,40 +166,5 @@ export function computeRollupValue(
       }
       return formatNumber(Math.max(...nums));
     }
-  }
-}
-
-export function loadRelationConfig(databasePageId?: string): DatabaseRelationConfig {
-  if (!databasePageId || !rendererUiStorage()) {
-    return emptyRelationConfig();
-  }
-  try {
-    const raw = rendererUiStorage()?.getItem(STORAGE_PREFIX + databasePageId);
-    if (!raw) return emptyRelationConfig();
-    const parsed = JSON.parse(raw) as Partial<DatabaseRelationConfig>;
-    return {
-      relations: Array.isArray(parsed.relations) ? parsed.relations : [],
-      rollups: Array.isArray(parsed.rollups) ? parsed.rollups : [],
-      links: parsed.links && typeof parsed.links === "object" ? parsed.links : {},
-    };
-  } catch {
-    return emptyRelationConfig();
-  }
-}
-
-export function saveRelationConfig(
-  databasePageId: string | undefined,
-  config: DatabaseRelationConfig,
-): void {
-  if (!databasePageId || !rendererUiStorage()) {
-    return;
-  }
-  try {
-    rendererUiStorage()?.setItem(
-      STORAGE_PREFIX + databasePageId,
-      JSON.stringify(config),
-    );
-  } catch {
-    // ignore storage quota errors
   }
 }

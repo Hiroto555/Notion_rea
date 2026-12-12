@@ -17,6 +17,7 @@ export const webPrivateRequestPolicy = {
   trash: "local-pages",
   restore: "local-pages",
   setting: "local-pages",
+  "workspace:metadata": "local-pages",
   search: "local-pages",
   versions: "local-pages",
   pageSource: "local-pages",

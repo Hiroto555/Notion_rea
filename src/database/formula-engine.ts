@@ -1,4 +1,3 @@
-import { rendererUiStorage } from "../shared/renderer-ui-storage";
 import type { Property, RecordProjection } from "../shared/types";
 import { recordTitle, recordValue } from "./database-ui";
 
@@ -395,41 +394,4 @@ export function formatFormulaResult(result: FormulaEvalResult): string {
       : result.value.toLocaleString("ja-JP", { maximumFractionDigits: 2 });
   }
   return result.value;
-}
-
-const FORMULA_STORAGE_PREFIX = "folio.db-formulas.v1:";
-
-export function loadFormulaColumns(databaseId: string): FormulaColumnDef[] {
-  if (!rendererUiStorage() || !databaseId) return [];
-  try {
-    const raw = rendererUiStorage()?.getItem(FORMULA_STORAGE_PREFIX + databaseId);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is FormulaColumnDef =>
-        item &&
-        typeof item === "object" &&
-        typeof item.id === "string" &&
-        typeof item.name === "string" &&
-        typeof item.expression === "string",
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function saveFormulaColumns(
-  databaseId: string,
-  columns: readonly FormulaColumnDef[],
-): void {
-  if (!rendererUiStorage() || !databaseId) return;
-  try {
-    rendererUiStorage()?.setItem(
-      FORMULA_STORAGE_PREFIX + databaseId,
-      JSON.stringify(columns),
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
 }

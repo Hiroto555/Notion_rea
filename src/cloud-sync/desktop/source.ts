@@ -7,7 +7,8 @@ import { recordParentColumn } from "../../persistence/record-version";
 import { Store } from "../../persistence/store";
 import { ATTACHMENT_MAX_BYTES } from "../../shared/assets";
 import { canonicalOperation } from "../../shared/save-contract";
-import { readWorkspaceMetadata, type WorkspaceMetadata } from "../contract";
+import { fromWorkspaceSettings, readWorkspaceMetadata, type WorkspaceMetadata } from "../contract";
+import { metadataKey, readMetadata, type Metadata } from "../../shared/workspace-metadata";
 import { sqliteOwners, type SqliteRows } from "../sqlite-rows";
 
 export type Frame = Omit<SqliteRows, "assets"> & {
@@ -16,7 +17,7 @@ export type Frame = Omit<SqliteRows, "assets"> & {
 
 // Both databases use the same projection. Include local IDs and the registry
 // (including expected byte digests), but never search text or device settings.
-export function readFrame(db: DatabaseSync, workspaceId: string, metadata: unknown): Frame {
+export function readFrame(db: DatabaseSync, workspaceId: string, metadata: unknown, saved?: Metadata): Frame {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => row.name));
   const records = ["record_databases", "record_memberships", "record_value_versions"].some(name => tables.has(name));
   const rows = {
@@ -29,7 +30,8 @@ export function readFrame(db: DatabaseSync, workspaceId: string, metadata: unkno
     record_value_versions: records ? db.prepare("SELECT version_id, values_json FROM record_value_versions ORDER BY version_id").all() : [],
     assets: db.prepare("SELECT id, metadata FROM assets ORDER BY id").all(),
   } as Omit<Frame, "metadata">;
-  return { ...rows, metadata: readWorkspaceMetadata(sqliteOwners(rows), metadata) };
+  const owners = sqliteOwners(rows);
+  return { ...rows, metadata: saved ? fromWorkspaceSettings(owners, saved) : readWorkspaceMetadata(owners, metadata) };
 }
 
 export function generation(frame: Frame) {
@@ -48,7 +50,8 @@ export function readSource(path: string, metadata: WorkspaceMetadata | null) {
     return store.readSnapshot(() => {
       const db = store.db;
       const id = db.prepare("SELECT value FROM settings WHERE key='folio.recovery.workspaceId'").get()?.value;
-      if (typeof id !== "string" || id !== metadata?.workspaceId)
+      const saved = readMetadata(db.prepare("SELECT value FROM settings WHERE key=?").get(metadataKey)?.value as string | undefined);
+      if (typeof id !== "string" || ((!saved || metadata) && id !== metadata?.workspaceId))
         throw new Error("Unverified source workspace");
       for (const table of ["legacy_database_versions", "legacy_database_archive", "legacy_record_map",
         "record_database_trash_batches", "record_database_trash_members"]) {
@@ -56,7 +59,7 @@ export function readSource(path: string, metadata: WorkspaceMetadata | null) {
             db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())
           throw new Error("Unsupported legacy or trash registration");
       }
-      return readFrame(db, id, metadata);
+      return readFrame(db, id, metadata, saved?.data);
     });
   } finally {
     store.close();

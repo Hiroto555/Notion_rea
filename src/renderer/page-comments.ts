@@ -1,4 +1,3 @@
-import { rendererUiStorage } from "../shared/renderer-ui-storage";
 export interface CommentReply {
   id: string;
   body: string;
@@ -17,7 +16,6 @@ export interface PageComment {
 
 export type PageCommentsMap = Record<string, PageComment[]>;
 
-const STORAGE_KEY = "folio.page-comments.v1";
 
 function genId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -37,7 +35,7 @@ export function addPageComment(
     id: genId("cmt"),
     pageId,
     body,
-    quote: quote?.trim() || undefined,
+    ...(quote?.trim() && { quote: quote.trim() }),
     resolved: false,
     createdAt: now,
     replies: [],
@@ -105,27 +103,4 @@ export function countOpenComments(
 ): number {
   if (!pageId) return 0;
   return (map[pageId] ?? []).filter((c) => !c.resolved).length;
-}
-
-export function loadPageComments(): PageCommentsMap {
-  if (!rendererUiStorage()) return {};
-  try {
-    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as PageCommentsMap)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-export function savePageComments(map: Readonly<PageCommentsMap>): void {
-  if (!rendererUiStorage()) return;
-  try {
-    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore quota errors
-  }
 }

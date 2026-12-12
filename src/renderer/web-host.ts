@@ -59,7 +59,7 @@ export async function createWebHost(options: Omit<WebWorkspaceOptions, "name" | 
       ...api,
       maintenance: undefined, conflictRecovery: undefined, salvageOnStartup: undefined,
       writable: { ...api.writable, storage: { readPressure: storageEstimate } },
-      webFiles: { ...files, previousWorkspace: selection.previous, hasUnsavedUi: ui.hasUnsaved,
+      webFiles: { ...files, workspaceId: selection.current, previousWorkspace: selection.previous, hasUnsavedUi: ui.hasUnsaved,
         async verifyAndRestore(file) {
           const name = await files.verifyAndRestore(file);
           restored.add(name);

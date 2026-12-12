@@ -3,6 +3,7 @@ import { archiveTargetSchema, archiveCursorSchema } from "./conflict-recovery";
 import type { PageWidth } from "./page-layout";
 import type { DatabaseChartSettings } from "./database-chart";
 import { z } from "zod";
+import { metadataRequest } from "./workspace-metadata";
 import { syncConnectionInputSchema } from "./sync-management";
 import { crashRecoverySnapshotSchema } from "./crash-recovery";
 import { migrationPreviewRequestSchema, migrationCommitRequestSchema, migrationResolveRequestSchema } from "./legacy-migration-operation";
@@ -392,6 +393,7 @@ const managedGrowthLimitsSchema = z.object({
   maxDatabaseBytes: byteLimit, maxAssetBytes: byteLimit, maxBackupBytes: byteLimit, maxReceiptRows: byteLimit,
 }).strict();
 export const requestSchema = z.discriminatedUnion("type", [
+  metadataRequest,
   z.object({type:z.literal("recovery:list"),cursor:archiveCursorSchema.optional()}).strict(),
   z.object({type:z.literal("recovery:status"),operationId:z.string().uuid().optional()}).strict(),
   z.object({type:z.literal("recovery:export"),operationId:z.string().uuid(),target:archiveTargetSchema,mode:z.enum(["metadata-only","complete-bundle"])}).strict(),

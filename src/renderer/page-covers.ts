@@ -1,4 +1,3 @@
-import { rendererUiStorage } from "../shared/renderer-ui-storage";
 export interface CoverPreset {
   id: string;
   label: string;
@@ -48,38 +47,8 @@ export const PAGE_COVER_PRESETS: readonly CoverPreset[] = [
   },
 ];
 
-const STORAGE_KEY = "folio.page-covers.v1";
 
 export function resolveCoverPreset(coverId: string | undefined): CoverPreset | null {
   if (!coverId) return null;
   return PAGE_COVER_PRESETS.find((p) => p.id === coverId) ?? null;
-}
-
-export function loadPageCovers(): Record<string, string> {
-  if (!rendererUiStorage()) return {};
-  try {
-    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const validIds = new Set(PAGE_COVER_PRESETS.map((p) => p.id));
-    const result: Record<string, string> = {};
-    for (const [pageId, coverId] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof coverId === "string" && validIds.has(coverId)) {
-        result[pageId] = coverId;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-export function savePageCovers(covers: Readonly<Record<string, string>>): void {
-  if (!rendererUiStorage()) return;
-  try {
-    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(covers));
-  } catch {
-    // Ignore storage quota errors
-  }
 }
