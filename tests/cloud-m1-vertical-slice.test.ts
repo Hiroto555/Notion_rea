@@ -233,6 +233,24 @@ it.each(["mac", "web"] as const)("aborts %s document, history, local ACK and out
   f.originalIntact();
 });
 
+it.each(["mac", "web"] as const)("persists a stale page rejection without enqueueing a second edit on %s", async device => {
+  const f = await setup();
+  const replica = await f.open(device, true);
+  await replica.save(0, patch(f.item, 4));
+  const before = await replica.read();
+  const stale = patch(f.item, 5);
+  const receipt = await replica.save(before.generation, stale);
+  expect(receipt).toMatchObject({ status: "rejected", operationId: stale.operation.operationId });
+  await replica.close();
+  const reopened = await f.open(device);
+  expect(await reopened.save(before.generation, { ...stale, type: "save:resolve" })).toEqual(receipt);
+  expect(await reopened.save(before.generation, stale)).toEqual(receipt);
+  expect(await reopened.read()).toEqual(before);
+  expect(reopened.view).toMatchObject({ pendingCount: 1 });
+  expect((await reopened.sync()).synced).toBe(true);
+  expect(f.requests().filter(r => r.method === "POST")).toHaveLength(1);
+});
+
 it("SIGKILLs the SQLite sender after /commits and recovers via receipt without another POST", async () => {
   const f = await setup();
   const mac = await f.open("mac", true);

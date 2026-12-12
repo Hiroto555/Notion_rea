@@ -1,5 +1,5 @@
 import { assetReferences, recordAttachmentUrls } from "../../platform/web/attachments";
-import { editedMetadata } from "../../platform/web/ordinary-pages";
+import { editedMetadata, PageInputError } from "../../platform/web/ordinary-pages";
 import { mergeValues, projection } from "../../platform/web/record-store";
 import { canonicalOperation, type SaveOperation, type SaveResult } from "../../shared/save-contract";
 import {
@@ -81,7 +81,7 @@ export function saveSettings(state: Workspace, generation: number, request: Meta
 
 export function savePage(state: Workspace, generation: number, op: SaveOperation, fingerprint: string,
   commit: boolean, additions: Attachment[]): [Workspace, SaveResult] {
-  const { operationId, sessionId, pageId, seq, databasePageId } = op;
+  const { operationId, sessionId, pageId, seq } = op;
   const identity = { operationId, sessionId, pageId, seq, fingerprint };
   const prior = state.m1.receipts.find(row => row.operationId === operationId);
   if (prior) return [state, prior.fingerprint === fingerprint ? prior : { ...identity, status: "rejected" }];
@@ -89,28 +89,42 @@ export function savePage(state: Workspace, generation: number, op: SaveOperation
 
   const next = edit(state, generation);
   const data = document(state);
+  let receipt: SaveResult;
+  try {
+    const applied = applyPage(data, op, additions);
+    receipt = { ...identity, status: "applied", ...applied };
+  } catch (error) {
+    if (!(error instanceof PageInputError)) throw error;
+    receipt = { ...identity, status: "rejected", message: error.message };
+  }
+  if (receipt.status === "applied") enqueue(next, data);
+  next.m1.receipts = [...state.m1.receipts, receipt];
+  return [next, receipt];
+}
+
+// Only mutate the detached document: a domain rejection commits the receipt alone.
+function applyPage(data: CloudContent, { pageId, databasePageId, revision, patch, values }: SaveOperation,
+  additions: Attachment[]) {
   const page = data.pages.find(row => row.id === pageId);
   const member = data.members.find(row => row.pageId === pageId);
   if (!page || page.deletedAt !== null || (member?.databasePageId ?? null) !== databasePageId)
-    throw new Error("Missing page or wrong record owner");
-  const updated = editedMetadata(page, op.revision, op.patch);
+    throw new PageInputError("ページが削除されたか、所属先が変わりました。入力を保持しています。");
+  const updated = editedMetadata(page, revision, patch);
   const version = { id: crypto.randomUUID(), pageId, createdAt: updated.updatedAt, title: page.title,
     doc: page.doc, database: page.database };
-  const receipt: SaveResult = { ...identity, status: "applied", page: updated };
+  const result: Pick<SaveResult, "page" | "record"> = { page: updated };
   let urls: string[] = [];
   if (member) {
     const owner = data.pages.find(row => row.id === member.databasePageId);
-    if (!owner?.database || owner.deletedAt !== null) throw new Error("Deleted database");
+    if (!owner?.database || owner.deletedAt !== null) throw new PageInputError("データベースが削除されました。");
     data.versions.push({ ...version, record: { databasePageId: member.databasePageId, values: member.values } });
-    member.values = mergeValues(owner.database, member.values, op.values ?? {});
+    member.values = mergeValues(owner.database, member.values, values ?? {});
     urls = recordAttachmentUrls(owner.database, member.values);
-    receipt.record = projection(updated, member);
+    result.record = projection(updated, member);
   } else data.versions.push(version);
   Object.assign(page, updated);
   const referenced = new Set([...assetReferences(page, urls)].map(row => row.id));
   if (additions.some(asset => !referenced.has(asset.id))) throw new Error("Unreferenced attachment");
   data.assets.push(...additions);
-  enqueue(next, data);
-  next.m1.receipts.push(receipt);
-  return [next, receipt];
+  return result;
 }
