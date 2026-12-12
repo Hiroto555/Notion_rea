@@ -1,47 +1,22 @@
 import { verifyAsset, type WebAsset } from "../platform/web/attachments";
 import type { Member, Registration, WebVersion } from "../platform/web/record-store";
 import type { Page } from "../shared/types";
-import { CLOUD_FORMAT, normalizeCloudContent, relationConfig, type CloudContent } from "./contract";
+import { CLOUD_FORMAT, normalizeCloudContent, readWorkspaceMetadata, workspaceIdSchema, type CloudContent, type WorkspaceMetadata } from "./contract";
 
 export type CloudSnapshot = {
   content: CloudContent;
   blobs: ReadonlyMap<string, Blob>;
 };
 
-// Only explicitly scoped DB entries, not a dump of localStorage / the ui store.
-export type DatabaseEntry = { key: string; value: string };
 export type IndexedRows = {
+  workspaceId: string;
   pages: Page[];
   databases: Registration[];
   members: Member[];
   versions: WebVersion[];
   assets: WebAsset[];
-  databaseEntries: DatabaseEntry[];
+  metadata: WorkspaceMetadata;
 };
-
-const formulasKey = "folio.db-formulas.v1:";
-const relationsKey = "folio.db-relations.v1:";
-
-function readDatabases({ databases, databaseEntries }: IndexedRows) {
-  const entries = new Map(databaseEntries.map(({ key, value }) => [key, value]));
-  if (entries.size !== databaseEntries.length) throw new Error("Duplicate database metadata");
-  function take(key: string) {
-    const raw = entries.get(key);
-    if (!entries.delete(key) || typeof raw !== "string") throw new Error("Missing " + key);
-    return JSON.parse(raw);
-  }
-  const result = databases.map(({ pageId, ...other }) => {
-    if (Object.keys(other).length) throw new Error("Unsupported database registration");
-    const formulas = take(formulasKey + pageId);
-    const relations = relationConfig.parse(take(relationsKey + pageId));
-    // The editor removes the column and its rollups but leaves its link map.
-    const active = new Set(relations.relations.map(column => column.id));
-    for (const key of Object.keys(relations.links)) if (!active.has(key)) delete relations.links[key];
-    return { pageId, formulas, relations };
-  });
-  if (entries.size) throw new Error("Unscoped database metadata");
-  return result;
-}
 
 async function verifiedAssets(content: CloudContent, blobs: ReadonlyMap<string, Blob>) {
   if (content.assets.length !== blobs.size) throw new Error("Attachment inventory mismatch");
@@ -71,16 +46,18 @@ export async function fromIndexedRows(rows: IndexedRows, historyIds: ReadonlyMap
     return { ...rest, ...(rest.record && { record: normalizeCells(rest.record) }), database: database ?? null, id: stableId };
   });
   const blobs = new Map(rows.assets.map(({ id, blob }) => [id, blob]));
+  const { databases, pageMetadata, syncedBlocks } = readWorkspaceMetadata(rows, rows.metadata);
   const content = normalizeCloudContent({
     format: CLOUD_FORMAT, pages: rows.pages, members: rows.members.map(normalizeCells), versions,
-    databases: readDatabases(rows), assets: rows.assets.map(({ blob, ...metadata }) => metadata),
+    databases, pageMetadata, syncedBlocks, assets: rows.assets.map(({ blob, ...metadata }) => metadata),
   });
   await verifiedAssets(content, blobs);
   return { content, blobs };
 }
 
 /** For an empty destination. Keep the returned identity mapping with the local rows. */
-export async function toIndexedRows({ content: source, blobs }: CloudSnapshot) {
+export async function toIndexedRows({ content: source, blobs }: CloudSnapshot, workspaceId: string) {
+  workspaceIdSchema.parse(workspaceId);
   const content = normalizeCloudContent(source);
   const historyIds = new Map<number, string>();
   const versions = content.versions.sort((a, b) => a.createdAt - b.createdAt)
@@ -89,12 +66,13 @@ export async function toIndexedRows({ content: source, blobs }: CloudSnapshot) {
       return { ...row, id: i + 1 };
     });
   const rows: IndexedRows = {
+    workspaceId,
     pages: content.pages, members: content.members, versions,
     databases: content.databases.map(({ pageId }) => ({ pageId })),
-    databaseEntries: content.databases.flatMap(({ pageId, formulas, relations }) => [
-      { key: formulasKey + pageId, value: JSON.stringify(formulas) },
-      { key: relationsKey + pageId, value: JSON.stringify(relations) },
-    ]),
+    metadata: {
+      format: "folio-workspace-metadata/v1", workspaceId, databases: content.databases,
+      pageMetadata: content.pageMetadata, syncedBlocks: content.syncedBlocks,
+    },
     assets: await verifiedAssets(content, blobs),
   };
   return { rows, historyIds };
