@@ -15,11 +15,12 @@ export interface DeviceSession {
 type Workspace = CloudScope & {
   ownerId: string;
   activeDevices: Set<string>;
-  protocol: MemorySyncProtocol;
+  engine: MemoryCloudSync;
 };
 type Registration = {
   device: Device;
   workspace: Workspace;
+  protocol: MemorySyncProtocol;
   accessToken: string;
   expiresAtMs: number;
 };
@@ -53,8 +54,7 @@ export class MemoryCloudAuth {
       const { workspaceId, epoch } = engine.snapshot();
       if (!ownerId.trim() || this.#workspaces.has(workspaceId)) throw new CloudAuthError("invalid_request");
       const activeDevices = new Set<string>();
-      const protocol = new MemorySyncProtocol(engine, { ownerId, activeDevices });
-      this.#workspaces.set(workspaceId, { workspaceId, epoch, ownerId, activeDevices, protocol });
+      this.#workspaces.set(workspaceId, { workspaceId, epoch, ownerId, activeDevices, engine });
     }
   }
 
@@ -72,7 +72,9 @@ export class MemoryCloudAuth {
     this.#prune(workspace);
     const deviceId = crypto.randomUUID();
     const device = Object.freeze({ workspaceId, epoch: workspace.epoch, userId: user.id, deviceId });
-    this.#registrations.set(deviceId, { device, workspace, accessToken, expiresAtMs });
+    // Share the engine and live allowlist, but release snapshot pins with the registration.
+    const protocol = new MemorySyncProtocol(workspace.engine, workspace);
+    this.#registrations.set(deviceId, { device, workspace, protocol, accessToken, expiresAtMs });
     workspace.activeDevices.add(deviceId);
     return { deviceId, accessToken, refreshToken, expiresAtMs };
   }
@@ -121,7 +123,7 @@ export class MemoryCloudAuth {
       revoke: id => run(({ workspace }) => this.#remove(id, workspace)),
       sync: async request => {
         const input = structuredClone(request);
-        const result = await run(({ device, workspace }) => workspace.protocol.handle(device, input));
+        const result = await run(({ device, protocol }) => protocol.handle(device, input));
         current();
         return result;
       },

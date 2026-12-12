@@ -8,6 +8,7 @@ import { GuardedSyncQueue } from "../src/cloud-sync/auth/queue";
 import { WebSessions } from "../src/cloud-sync/auth/web";
 import { cloudContent, diffCloudContent } from "../src/cloud-sync/diff";
 import { MemoryCloudSync } from "../src/cloud-sync/memory";
+import { MemorySyncProtocol } from "../src/cloud-sync/protocol/memory";
 import type { SyncQueue } from "../src/cloud-sync/protocol/queue";
 import { fixture } from "./fixtures/cloud-content";
 
@@ -122,6 +123,24 @@ describe("opt-in device authority", () => {
     await expect(mac.restore()).rejects.toThrow("reauthenticate");
     const browser = web.session(await login(web));
     expect(await browser.listDevices()).toEqual([(await browser.identity()).deviceId]);
+  });
+
+  it("scopes snapshot pins to the registration, preserving other devices across retirement", async () => {
+    const { mac, web } = setup();
+    const handle = vi.spyOn(MemorySyncProtocol.prototype, "handle");
+    const browser = web.session(await login(web));
+    const previous = await mac.signIn("personal", alice);
+    const part = { ...snapshot, path: snapshot.path + "?head=0&part=0" };
+    expect(await previous.sync(snapshot)).toMatchObject({ status: 200 });
+    expect(await browser.sync(snapshot)).toMatchObject({ status: 200 });
+    await mac.signOut();
+    const next = await mac.signIn("personal", alice);
+    expect(await next.sync(part)).toMatchObject({ status: 410 });
+    expect(await browser.sync(part)).toMatchObject({ status: 200 });
+    const [retired, live, replacement, resumed] = handle.mock.contexts;
+    expect(retired).not.toBe(live);
+    expect(retired).not.toBe(replacement);
+    expect(resumed).toBe(live);
   });
 });
 
