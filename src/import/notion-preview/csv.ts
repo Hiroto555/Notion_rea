@@ -50,20 +50,6 @@ const definitions = new Map<string, PreviewIssue["code"]>([
   ["ロールアップ", "rollup-not-exported"],
 ]);
 
-function headerType(name: string) {
-  const annotation = name.match(/\[([^\[\]]+)\]$/)?.[1];
-  if (annotation) return annotation;
-  const suffix = name.match(/[(（]([^()（）]+)[)）]$/)?.[1];
-  if (suffix && definitions.has(suffix.trim().toLowerCase())) return suffix;
-  if (definitions.has(name.toLowerCase())) return name;
-  if (
-    /^(person|people|ユーザー|created by|作成者|last edited by|最終更新者|files & media|ファイル＆メディア)$/i.test(
-      name,
-    )
-  )
-    return name;
-}
-
 export function previewCsv(
   path: string,
   text: string,
@@ -78,11 +64,11 @@ export function previewCsv(
   const [header, ...rows] = records;
   const names = new Set<string>();
   // A CSV can contain displayed results but not their live definitions.
-  // Report the format limitation even when no header identifies the property.
+  // Report the format limitation without guessing types from arbitrary names.
   const limitations = new Set(definitions.values());
   const columns = header.map((name, index) => {
     const key = name.trim().normalize("NFC");
-    const sourceType = types?.[index] ?? headerType(key);
+    const sourceType = types?.[index];
     const type = sourceType?.trim().toLowerCase();
     const code = type && definitions.get(type);
     const column = index + 1;

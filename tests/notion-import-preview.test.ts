@@ -227,6 +227,19 @@ describe("Notion export dry run", () => {
     expect(result.counts.csvRows).toBe(4);
   });
 
+  it("does not infer missing definitions or unsupported types from ordinary column names", () => {
+    const result = preview({
+      path: "値.csv",
+      content: "Relation,数式,合計 (Formula),値 [円],People\nA,B,C,D,E",
+    });
+    expect(result.issues).toEqual([
+      { path: "値.csv", code: "formula-not-exported" },
+      { path: "値.csv", code: "relation-not-exported" },
+      { path: "値.csv", code: "rollup-not-exported" },
+    ]);
+    expect(result.workspace.databases[0].columns.every((col) => !col.sourceType)).toBe(true);
+  });
+
   it("preserves CSV values and positions even for duplicate, blank, unknown and live properties", () => {
     const content =
       "\uFEFF名前,合計 (Formula),関連,集計（ロールアップ）,名前,,値 [未知],担当\r\n" +
@@ -237,12 +250,12 @@ describe("Notion export dry run", () => {
       content,
       columnTypes: [
         "title",
-        undefined,
+        "formula",
         "relation",
+        "ロールアップ",
         undefined,
         undefined,
-        undefined,
-        undefined,
+        "未知",
         "people",
       ],
     });
