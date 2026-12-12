@@ -73,6 +73,7 @@ async function apply(tx: WriteTransaction, token: WriteToken, attempt: Attempt, 
   // A lost ACK must replay even when this very command advanced the revision.
   if (tx.receipt) {
     if (tx.receipt.fingerprint !== fingerprint) return failure("idempotency_conflict");
+    if (tx.receipt.result === "rejected") return failure("command_rejected");
     const value = result.parse(tx.receipt.result);
     if (create) {
       const child = await authorize(tx, token, now, value.id);
@@ -91,8 +92,12 @@ async function apply(tx: WriteTransaction, token: WriteToken, attempt: Attempt, 
   const command = commandFor(attempt, target, tx.nodes, operationId, attempt.sessionId);
   if (!command) return failure("invalid_request");
   const outcome = await tx.dispatch(command);
-  if (outcome === "conflict" && !create) return failure("precondition_failed");
-  if (typeof outcome === "string") return failure("command_rejected");
+  if (outcome === "conflict") return failure(create ? "command_rejected" : "precondition_failed");
+  if (outcome === "rejected") {
+    // The command lane also persists terminal rejections against this operation ID.
+    await tx.saveReceipt({ fingerprint, result: outcome });
+    return failure("command_rejected");
+  }
   const value = result.parse(outcome);
   if (create ? value.id === id || value.revision !== 0 : value.id !== id || value.revision !== target.revision + 1)
     throw new Error("Inconsistent command receipt");

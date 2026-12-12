@@ -31,7 +31,7 @@ export function publicWriteOpenApi() {
         ...(path.includes("{id}") ? [{ in: "path", name: "id", required: true, schema: z.toJSONSchema(writeId) }] : []),
         {
           in: "header", name: "Idempotency-Key", required: true, schema: z.toJSONSchema(idempotencyKey),
-          description: "Reuse for the same target, JSON and condition only. Changed requests return 409 after success.",
+          description: "Reuse for the same target, JSON and condition only. Changed requests return 409 after a terminal result.",
         },
         ...(patch ? [{
           in: "header", name: "If-Match", required: true, schema: z.toJSONSchema(ifMatch),

@@ -48,7 +48,7 @@ export const writeToken = personalToken.extend({
 export type WriteToken = z.infer<typeof writeToken>;
 export type WriteCommand = Extract<AppRequest, { type: "page:commit" | "database:commit" | "save:commit" }>;
 export type WriteResult = z.infer<typeof result>;
-export type WriteReceipt = { fingerprint: string; result: WriteResult };
+export type WriteReceipt = { fingerprint: string; result: WriteResult | "rejected" };
 export type WriteNode = { parentId: string | null; revision: number } & (
   | { kind: "page" }
   | { kind: "database"; properties: readonly Property[] }
