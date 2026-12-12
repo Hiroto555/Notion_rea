@@ -19,6 +19,7 @@ function fold(cluster: string): string {
   return cluster
     .normalize("NFKC")
     .toLowerCase()
+    .replace(/ς/g, "σ")
     .replace(/[ぁ-ゖゝゞ]/g, (kana) =>
       String.fromCharCode(kana.charCodeAt(0) + 0x60),
     )

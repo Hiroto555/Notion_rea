@@ -38,6 +38,23 @@ function page(overrides: Partial<Page> & Pick<Page, "id">): Page {
 }
 
 describe("R7 ranked contextual search", () => {
+  it("matches Greek final sigma across whole words and mixed graphemes", () => {
+    const results = searchPages(
+      [
+        page({ id: "upper", title: "ΦΩΣ" }),
+        page({ id: "lower", doc: textDoc("📓φως / ΦΩΣ") }),
+      ],
+      "φως",
+    );
+    expect(results.map((row) => row.searchMatch?.ranges)).toEqual([
+      [{ start: 0, end: 3 }],
+      [
+        { start: 2, end: 5 },
+        { start: 8, end: 11 },
+      ],
+    ]);
+  });
+
   it.each([
     ["💻", "👩🏽‍💻", "💻用", 2],
     ["株", "㍿", "株主", 1],
