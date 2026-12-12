@@ -141,6 +141,18 @@ it("rejects broken hierarchy, unknown formats and device-only data", () => {
   expect(() => normalizeCloudContent(content)).toThrow("Page cycle");
 });
 
+it("rejects SQLite history with inline legacy records that Web cannot restore", async () => {
+  const source = fixture();
+  const database = source.content.pages.find(p => p.id === "db")!.database!;
+  const sql = await toSqliteRows(source);
+  const version = { ...sql.rows.versions[0], id: 2, pageId: "db", database: JSON.stringify(database) };
+  sql.rows.versions.push(version);
+  sql.historyIds.set(2, otherVersionId);
+  expect((await fromSqliteRows(sql.rows, sql.historyIds)).content.versions).toHaveLength(2);
+  version.database = JSON.stringify({ ...database, rows: [{ id: "legacy", title: "旧行", values: {} }] });
+  await expect(fromSqliteRows(sql.rows, sql.historyIds)).rejects.toThrow("inline rows");
+});
+
 it("uses deterministic UTF-8 hashes, ignoring row and object key order but preserving user order", async () => {
   const { content } = fixture();
   const expected = await cloudManifest(content);

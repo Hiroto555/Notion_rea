@@ -13,12 +13,13 @@ const id = z.string().min(1).max(500).refine(value => value !== "__proto__");
 const counter = z.number().int().nonnegative();
 const title = z.string().max(500);
 const doc = z.custom<Doc>(isDocument);
+const settings = databaseDataSchema.refine(data => !data.rows.length, "Unsupported inline rows").nullable();
 const cells = z.record(id, z.union([z.string(), z.number(), z.boolean()]))
   .refine(values => Object.keys(values).length <= 1000);
 const page = z.strictObject({
   id, schemaVersion: z.literal(1).default(1), parentId: id.nullable(), position: z.number(),
   title, icon: z.string(), cover: z.string(), favorite: z.boolean(), width: z.enum(["standard", "wide"]).optional(),
-  kind: z.enum(["page", "database"]), doc, database: databaseDataSchema.nullable(),
+  kind: z.enum(["page", "database"]), doc, database: settings,
   createdAt: counter, updatedAt: counter, revision: counter, deletedAt: counter.nullable(),
   recoveredFrom: z.strictObject({ pageId: id, recoveredAt: counter }).optional(),
 });
@@ -40,7 +41,7 @@ const member = z.strictObject({
   pageId: id, databasePageId: id, parentRecordId: id.nullable(), position: z.number().int(), values: cells,
 });
 const version = z.strictObject({
-  id: z.uuid(), pageId: id, createdAt: counter, title, doc, database: databaseDataSchema.nullable(),
+  id: z.uuid(), pageId: id, createdAt: counter, title, doc, database: settings,
   record: z.strictObject({ databasePageId: id, values: cells }).optional(),
 });
 const asset = z.strictObject({
@@ -84,8 +85,8 @@ function validateReferences(data: CloudContent) {
   const visited = new Set<string>();
   for (const row of data.pages) {
     requireContent(row.kind === "database"
-      ? owners.has(row.id) && row.database?.rows.length === 0
-      : !owners.has(row.id) && row.database === null, "Missing database metadata or unsupported inline rows");
+      ? owners.has(row.id) && row.database !== null
+      : !owners.has(row.id) && row.database === null, "Missing database metadata or mismatched registration");
     const path = new Set<string>();
     let current = row;
     while (!visited.has(current.id)) {
