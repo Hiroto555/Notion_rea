@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { IDBFactory } from "fake-indexeddb";
 import { CLOUD_FORMAT, type CloudContent } from "../../src/cloud-sync/contract";
+import { openIndexedMetadata } from "../../src/cloud-sync/indexed-metadata";
 import type { CloudSnapshot, IndexedRows } from "../../src/cloud-sync/indexed-rows";
 import type { SqliteRows } from "../../src/cloud-sync/sqlite-rows";
 import { RecordRepository } from "../../src/persistence/record-repository";
@@ -31,6 +32,7 @@ export function fixture(): CloudSnapshot {
   const url = "folio-asset://" + fileId;
   const content: CloudContent = {
     format: CLOUD_FORMAT,
+    pageMetadata: [], syncedBlocks: [],
     pages: [
       { ...page("root", 1), doc: { type: "doc", content: [
         { type: "paragraph", content: [{ type: "text", text: "本文" }] },
@@ -58,26 +60,31 @@ export function fixture(): CloudSnapshot {
 }
 
 export async function persistIndexed(rows: IndexedRows): Promise<IndexedRows> {
-  const db = await openDatabase(new IDBFactory(), "cloud-test", true);
-  const stores = ["pages", "databases", "members", "versions", "assets", "ui"] as const;
+  const factory = new IDBFactory();
+  const db = await openDatabase(factory, "cloud-test", true);
+  const metadata = await openIndexedMetadata(factory);
+  const stores = ["pages", "databases", "members", "versions", "assets"] as const;
   try {
     await transact(db, [...stores], "readwrite", async tx => {
       for (const name of stores) {
         const store = tx.objectStore(name);
         await idbRequest(store.clear());
-        for (const row of name === "ui" ? rows.databaseEntries : rows[name])
+        for (const row of rows[name])
           await idbRequest(store.add(row));
       }
     });
+    await metadata.loadOrCreate(rows.workspaceId, () => rows.metadata);
+    const saved = await metadata.loadOrCreate(rows.workspaceId, () => { throw new Error("Not saved"); });
     return await transact(db, [...stores], "readonly", async tx => ({
       pages: await idbRequest(tx.objectStore("pages").getAll()),
       databases: await idbRequest(tx.objectStore("databases").getAll()),
       members: await idbRequest(tx.objectStore("members").getAll()),
       versions: await idbRequest(tx.objectStore("versions").getAll()),
       assets: await idbRequest(tx.objectStore("assets").getAll()),
-      databaseEntries: await idbRequest(tx.objectStore("ui").getAll()),
+      workspaceId: rows.workspaceId, metadata: saved as IndexedRows["metadata"],
     }));
   } finally {
+    metadata.close();
     db.close();
   }
 }
@@ -115,7 +122,7 @@ export function persistSqlite(rows: SqliteRows): SqliteRows {
       assets: db.prepare("SELECT * FROM assets").all().map(row => ({
         ...row, bytes: new Uint8Array(readFileSync(join(dir, String(row.id)))),
       })),
-      databaseEntries: rows.databaseEntries,
+      workspaceId: rows.workspaceId, metadata: rows.metadata,
     } as SqliteRows;
   } finally {
     store.close();

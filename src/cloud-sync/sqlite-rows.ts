@@ -2,9 +2,11 @@ import { extname } from "node:path";
 import type { Asset } from "../persistence/assets";
 import { safeDownloadName, type WebAsset } from "../platform/web/attachments";
 import { ATTACHMENT_MAX_BYTES } from "../shared/assets";
-import { fromIndexedRows, toIndexedRows, type CloudSnapshot, type DatabaseEntry } from "./indexed-rows";
+import type { WorkspaceMetadata } from "./contract";
+import { fromIndexedRows, toIndexedRows, type CloudSnapshot } from "./indexed-rows";
 
 export type SqliteRows = {
+  workspaceId: string;
   pages: { id: string; data: string }[];
   record_databases: { database_page_id: string }[];
   record_memberships: {
@@ -15,7 +17,7 @@ export type SqliteRows = {
   }[];
   record_value_versions: { version_id: number; values_json: string }[];
   assets: { id: string; metadata: string; bytes: Uint8Array<ArrayBuffer> }[];
-  databaseEntries: DatabaseEntry[];
+  metadata: WorkspaceMetadata;
 };
 
 function readFile({ id, metadata, bytes }: SqliteRows["assets"][number]): WebAsset {
@@ -41,11 +43,26 @@ async function writeFile({ blob, ...file }: WebAsset) {
   return { id: file.id, metadata: JSON.stringify(metadata), bytes: new Uint8Array(await blob.arrayBuffer()) };
 }
 
-export async function fromSqliteRows(rows: SqliteRows, historyIds: ReadonlyMap<number, string>) {
+export function sqliteOwners(rows: Pick<SqliteRows, "workspaceId" | "pages" | "record_databases" | "record_memberships">) {
   const members = rows.record_memberships.map(row => ({
     pageId: row.page_id, databasePageId: row.database_page_id, position: row.position,
     parentRecordId: row.parent_record_id, values: JSON.parse(row.values_json),
   }));
+  return {
+    workspaceId: rows.workspaceId,
+    pages: rows.pages.map(({ id, data }) => {
+      const page = JSON.parse(data);
+      if (id !== page.id) throw new Error("SQLite page identity mismatch");
+      return page;
+    }),
+    databases: rows.record_databases.map(row => ({ pageId: row.database_page_id })),
+    members,
+  };
+}
+
+export async function fromSqliteRows(rows: SqliteRows, historyIds: ReadonlyMap<number, string>) {
+  const workspace = sqliteOwners(rows);
+  const { members } = workspace;
   const owners = new Map(members.map(row => [row.pageId, row.databasePageId]));
   const values = new Map(rows.record_value_versions.map(row => [row.version_id, row.values_json]));
   if (values.size !== rows.record_value_versions.length) throw new Error("Duplicate history values");
@@ -61,18 +78,12 @@ export async function fromSqliteRows(rows: SqliteRows, historyIds: ReadonlyMap<n
   });
   if (values.size) throw new Error("Orphan history values");
   return fromIndexedRows({
-    pages: rows.pages.map(({ id, data }) => {
-      const page = JSON.parse(data);
-      if (id !== page.id) throw new Error("SQLite page identity mismatch");
-      return page;
-    }),
-    databases: rows.record_databases.map(row => ({ pageId: row.database_page_id })),
-    members, versions, assets: rows.assets.map(readFile), databaseEntries: rows.databaseEntries,
+    ...workspace, versions, assets: rows.assets.map(readFile), metadata: rows.metadata,
   }, historyIds);
 }
 
-export async function toSqliteRows(snapshot: CloudSnapshot) {
-  const { rows: data, historyIds } = await toIndexedRows(snapshot);
+export async function toSqliteRows(snapshot: CloudSnapshot, workspaceId: string) {
+  const { rows: data, historyIds } = await toIndexedRows(snapshot, workspaceId);
   const rows: SqliteRows = {
     pages: data.pages.map(page => ({ id: page.id, data: JSON.stringify(page) })),
     record_databases: data.databases.map(({ pageId }) => ({ database_page_id: pageId })),
@@ -86,7 +97,7 @@ export async function toSqliteRows(snapshot: CloudSnapshot) {
     record_value_versions: data.versions.flatMap(({ id, record }) =>
       record ? [{ version_id: id, values_json: JSON.stringify(record.values) }] : []),
     assets: await Promise.all(data.assets.map(writeFile)),
-    databaseEntries: data.databaseEntries,
+    workspaceId, metadata: data.metadata,
   };
   return { rows, historyIds };
 }

@@ -10,8 +10,8 @@ import { fileId, fixture, otherVersionId, persistIndexed, persistSqlite, version
 it("round trips the same content and bytes through SQLite and IndexedDB in either order", async () => {
   const source = fixture();
   const expected = normalizeCloudContent(source.content);
-  const sql = await toSqliteRows(source);
-  const web = await toIndexedRows(source);
+  const sql = await toSqliteRows(source, "personal");
+  const web = await toIndexedRows(source, "personal");
   expect(JSON.parse(sql.rows.assets[0].metadata)).toMatchObject({
     mime: "text/plain", extension: ".txt", storageName: fileId,
   });
@@ -27,8 +27,8 @@ it("round trips the same content and bytes through SQLite and IndexedDB in eithe
     expect(await result.blobs.get(fileId)!.text()).toBe("クラウド同期");
     expect(JSON.stringify(result.content)).not.toContain("storageName");
   }
-  expect(await toIndexedRows(desktop)).toStrictEqual(web);
-  expect(await toSqliteRows(browser)).toStrictEqual(sql);
+  expect(await toIndexedRows(desktop, "personal")).toStrictEqual(web);
+  expect(await toSqliteRows(browser, "personal")).toStrictEqual(sql);
   const initial = await cloudManifest(expected);
   expect(await cloudManifest(desktop.content)).toEqual(initial);
   expect(await cloudManifest(browser.content)).toEqual(initial);
@@ -43,8 +43,8 @@ it("round trips the same content and bytes through SQLite and IndexedDB in eithe
 
 it("separates equal local history IDs even for the same page and millisecond, preserving value joins", async () => {
   const source = fixture();
-  const sql = await toSqliteRows(source);
-  const web = await toIndexedRows(source);
+  const sql = await toSqliteRows(source, "personal");
+  const web = await toIndexedRows(source, "personal");
   expect(sql.rows.versions[0].id).toBe(1);
   expect(web.rows.versions[0].id).toBe(1);
   web.historyIds.set(1, otherVersionId);
@@ -52,12 +52,12 @@ it("separates equal local history IDs even for the same page and millisecond, pr
   const a = await fromSqliteRows(sql.rows, sql.historyIds);
   const b = await fromIndexedRows(web.rows, web.historyIds);
   a.content.versions.push(...b.content.versions);
-  const combined = await toSqliteRows(a);
+  const combined = await toSqliteRows(a, "personal");
   expect(combined.historyIds).toEqual(new Map([[1, versionId], [2, otherVersionId]]));
   const read = await fromSqliteRows(persistSqlite(combined.rows), combined.historyIds);
   expect(read.content.versions.map(row => [row.id, row.record!.values.amount]))
     .toEqual([[versionId, 3], [otherVersionId, 8]]);
-  const restored = await toIndexedRows(read);
+  const restored = await toIndexedRows(read, "personal");
   expect((await fromIndexedRows(await persistIndexed(restored.rows), restored.historyIds)).content).toEqual(read.content);
   await expect(fromIndexedRows(web.rows, new Map())).rejects.toThrow("Missing history identity");
   combined.historyIds.set(2, versionId);
@@ -66,28 +66,30 @@ it("separates equal local history IDs even for the same page and millisecond, pr
   await expect(fromSqliteRows(sql.rows, sql.historyIds)).rejects.toThrow("record history");
 });
 
-it.each(["formulas", "relations"])("does not treat missing %s as an intentionally empty selection", async name => {
+it.each(["formulas", "relations"] as const)("does not treat missing %s as an intentionally empty selection", async name => {
   const source = fixture();
-  const sql = await toSqliteRows(source);
-  const web = await toIndexedRows(source);
-  for (const { rows } of [sql, web])
-    rows.databaseEntries = rows.databaseEntries.filter(row => !row.key.includes(name));
-  await expect(fromSqliteRows(sql.rows, sql.historyIds)).rejects.toThrow("Missing folio.db-" + name);
-  await expect(fromIndexedRows(web.rows, web.historyIds)).rejects.toThrow("Missing folio.db-" + name);
+  const sql = await toSqliteRows(source, "personal");
+  const web = await toIndexedRows(source, "personal");
+  for (const { rows } of [sql, web]) Reflect.deleteProperty(rows.metadata.databases[0], name);
+  await expect(fromSqliteRows(sql.rows, sql.historyIds)).rejects.toThrow();
+  await expect(fromIndexedRows(web.rows, web.historyIds)).rejects.toThrow();
 });
 
 it("only imports explicitly scoped DB metadata and keeps local history numbers out of content hashes", async () => {
   const source = fixture();
-  const { rows } = await toIndexedRows(source);
+  const { rows } = await toIndexedRows(source, "personal");
   rows.versions[0].id = 418;
   const ids = new Map([[418, versionId]]);
   const read = await fromIndexedRows(rows, ids);
   expect(await cloudManifest(read.content)).toEqual(await cloudManifest(source.content));
-  rows.databaseEntries.push({ key: "folio.open-tabs.v1", value: "[]" });
-  await expect(fromIndexedRows(rows, ids)).rejects.toThrow("Unscoped database metadata");
-  rows.databaseEntries.pop();
-  rows.databaseEntries.push(rows.databaseEntries[0]);
-  await expect(fromIndexedRows(rows, ids)).rejects.toThrow("Duplicate database metadata");
+  const metadata = rows.metadata;
+  rows.metadata = Object.assign({ "folio.open-tabs.v1": "[]" }, metadata);
+  await expect(fromIndexedRows(rows, ids)).rejects.toThrow();
+  rows.metadata = { ...metadata, workspaceId: "other" };
+  await expect(fromIndexedRows(rows, ids)).rejects.toThrow("Wrong metadata workspace");
+  rows.metadata = metadata;
+  rows.metadata.databases.push(metadata.databases[0]);
+  await expect(fromIndexedRows(rows, ids)).rejects.toThrow("Duplicate cloud ID");
 });
 
 it("detects dropped expressions and links, including a partial loss in otherwise valid data", async () => {
@@ -111,18 +113,13 @@ it("detects dropped expressions and links, including a partial loss in otherwise
   expect(() => normalizeCloudContent(content)).toThrow("Missing rollup dependency");
 });
 
-it("omits links left by a deleted relation only at the local storage boundary", async () => {
+it("refuses links left by a deleted relation after the migration boundary", async () => {
   const source = fixture();
-  const web = await toIndexedRows(source);
-  const entry = web.rows.databaseEntries.find(row => row.key.includes("relations"))!;
-  const config = JSON.parse(entry.value);
+  const web = await toIndexedRows(source, "personal");
+  const config = web.rows.metadata.databases[0].relations;
   config.links.deleted = { parent: ["removed"] };
-  entry.value = JSON.stringify(config);
-  const converted = await fromIndexedRows(web.rows, web.historyIds);
-  expect(converted.content.databases).toEqual(source.content.databases);
-  expect(JSON.parse(entry.value)).toEqual(config);
-  delete config.links;
-  entry.value = JSON.stringify(config);
+  await expect(fromIndexedRows(web.rows, web.historyIds)).rejects.toThrow("Missing relation column");
+  Reflect.deleteProperty(config, "links");
   await expect(fromIndexedRows(web.rows, web.historyIds)).rejects.toThrow();
 });
 
@@ -144,7 +141,7 @@ it("rejects broken hierarchy, unknown formats and device-only data", () => {
 it("rejects SQLite history with inline legacy records that Web cannot restore", async () => {
   const source = fixture();
   const database = source.content.pages.find(p => p.id === "db")!.database!;
-  const sql = await toSqliteRows(source);
+  const sql = await toSqliteRows(source, "personal");
   const version = { ...sql.rows.versions[0], id: 2, pageId: "db", database: JSON.stringify(database) };
   sql.rows.versions.push(version);
   sql.historyIds.set(2, otherVersionId);
@@ -173,7 +170,7 @@ it("normalizes IndexedDB negative zero in current and historical cells like SQLi
   const source = fixture();
   source.content.members[1].values.amount = 0;
   source.content.versions[0].record!.values.amount = 0;
-  const web = await toIndexedRows(source);
+  const web = await toIndexedRows(source, "personal");
   web.rows.members[0].values.amount = -0;
   web.rows.versions[0].record!.values.amount = -0;
   const stored = await persistIndexed(web.rows);
@@ -198,8 +195,8 @@ it("bounds each entity, not the whole workspace, and counts multibyte text as UT
 
 it("checks attachment limits, references and actual bytes on both sides", async () => {
   const source = fixture();
-  const web = await toIndexedRows(source);
-  const sql = await toSqliteRows(source);
+  const web = await toIndexedRows(source, "personal");
+  const sql = await toSqliteRows(source, "personal");
   const file = web.rows.assets[0];
   file.blob = new Blob([new Uint8Array(file.size)], { type: file.mime });
   await expect(fromIndexedRows(web.rows, web.historyIds)).rejects.toThrow();
@@ -217,12 +214,12 @@ it("checks attachment limits, references and actual bytes on both sides", async 
 });
 
 it("maps valid desktop filenames to portable names without accepting local paths", async () => {
-  const sql = await toSqliteRows(fixture());
+  const sql = await toSqliteRows(fixture(), "personal");
   const asset = sql.rows.assets[0];
   const metadata = JSON.parse(asset.metadata);
   asset.metadata = JSON.stringify({ ...metadata, name: "Meeting 12:30.txt" });
   const snapshot = await fromSqliteRows(sql.rows, sql.historyIds);
-  const web = await toIndexedRows(snapshot);
+  const web = await toIndexedRows(snapshot, "personal");
   expect(web.rows.assets[0].name).toBe("Meeting 12_30.txt");
   expect((await fromIndexedRows(web.rows, web.historyIds)).content).toEqual(snapshot.content);
   asset.metadata = JSON.stringify({ ...metadata, name: "/private/file.txt" });
@@ -235,7 +232,7 @@ it("accepts empty files but refuses non-images in the document's image field", a
   file.size = 0;
   file.sha256 = createHash("sha256").digest("hex");
   const blobs = new Map([[fileId, new Blob([], { type: file.mime })]]);
-  const sql = await toSqliteRows({ content, blobs });
+  const sql = await toSqliteRows({ content, blobs }, "personal");
   expect(sql.rows.assets[0].bytes.byteLength).toBe(0);
   content.pages[0].doc = {
     type: "doc", content: [{ type: "image", attrs: { src: "folio-asset://" + fileId, alt: "image" } }],

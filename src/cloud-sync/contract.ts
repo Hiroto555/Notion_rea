@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { canonical } from "../collaboration/runtime/canonical";
+import { wellFormed } from "../collaboration/runtime/contract";
+import { resolveCoverPreset } from "../renderer/page-covers";
+import { normalizeTag } from "../renderer/page-tags";
 import { assetReferences, imageMimeTypes, recordAttachmentUrls, safeDownloadName, sha256 } from "../platform/web/attachments";
 import { ATTACHMENT_MAX_BYTES } from "../shared/assets";
 import { assertRecordHierarchy } from "../shared/record-hierarchy";
 import { operationFingerprint } from "../shared/save-contract";
-import { databaseDataSchema, isDocument, type Doc } from "../shared/types";
+import { databaseDataSchema, isDocument, type Doc, type Page } from "../shared/types";
 
 export const CLOUD_FORMAT = "folio-cloud-content/v1";
 export const MAX_ENTITY_BYTES = 4 * 1024 * 1024;
@@ -32,10 +35,24 @@ export const relationConfig = z.strictObject({
     aggregation: z.enum(["count", "count_unique", "sum", "avg", "min", "max", "percent_checked", "show_original"]),
   })),
 });
+const databaseId = id.refine(value => value !== "unknown-database");
 const database = z.strictObject({
-  pageId: id,
+  pageId: databaseId,
   formulas: z.array(column.extend({ expression: z.string().refine(text => !!text.trim()) })),
   relations: relationConfig,
+});
+const reply = z.strictObject({ id, body: z.string().refine(text => !!text.trim()), createdAt: counter });
+const comment = reply.extend({
+  pageId: id, quote: z.string().optional(), resolved: z.boolean(), replies: z.array(reply),
+});
+const pageMetadata = z.strictObject({
+  pageId: id,
+  coverPreset: z.string().refine(value => !!resolveCoverPreset(value)).optional(),
+  tags: z.array(z.string().min(1).refine(tag => normalizeTag(tag) === tag)).optional(),
+  comments: z.array(comment).optional(),
+});
+const syncedBlock = z.strictObject({
+  id, name: z.string().min(1), content: z.string(), updatedAt: counter,
 });
 const member = z.strictObject({
   pageId: id, databasePageId: id, parentRecordId: id.nullable(), position: z.number().int(), values: cells,
@@ -56,8 +73,18 @@ function rows<T extends z.ZodType>(schema: T) {
   return z.array(z.preprocess(row => JSON.parse(canonical(row, MAX_ENTITY_BYTES)), schema));
 }
 
+const metadata = z.strictObject({
+  databases: rows(database), pageMetadata: rows(pageMetadata), syncedBlocks: rows(syncedBlock),
+});
+export const workspaceIdSchema = id.refine(value => !!value.trim() && wellFormed(value));
+const workspaceMetadata = metadata.extend({
+  format: z.literal("folio-workspace-metadata/v1"), workspaceId: workspaceIdSchema,
+});
+export type WorkspaceMetadata = z.infer<typeof workspaceMetadata>;
+
 const content = z.strictObject({
-  format: z.literal(CLOUD_FORMAT), pages: rows(page), databases: rows(database),
+  format: z.literal(CLOUD_FORMAT), pages: rows(page), databases: metadata.shape.databases,
+  pageMetadata: metadata.shape.pageMetadata.default([]), syncedBlocks: metadata.shape.syncedBlocks.default([]),
   members: rows(member), versions: rows(version), assets: rows(asset),
 });
 export type CloudContent = z.infer<typeof content>;
@@ -119,6 +146,23 @@ function validateReferences(data: CloudContent) {
     const file = assets.get(id);
     requireContent(file && (!image || file.mime.startsWith("image/")), "Missing or invalid attachment");
   }
+  validateMetadata(data, pages, members);
+}
+
+function validateMetadata(
+  data: z.infer<typeof metadata>,
+  pages: ReadonlyMap<string, Page>,
+  members: ReadonlyMap<string, { databasePageId: string }>,
+) {
+  for (const { pageId, tags, comments } of data.pageMetadata) {
+    requireContent(pages.has(pageId), "Unknown page metadata owner");
+    distinct((tags ?? []).map(tag => tag.toLowerCase()));
+    distinct((comments ?? []).map(comment => comment.id));
+    for (const comment of comments ?? []) {
+      requireContent(comment.pageId === pageId, "Wrong comment owner");
+      distinct(comment.replies.map(reply => reply.id));
+    }
+  }
   for (const { pageId, formulas, relations } of data.databases) {
     const settings = pages.get(pageId)?.database;
     requireContent(settings, "Unknown database owner");
@@ -142,17 +186,60 @@ function validateReferences(data: CloudContent) {
   }
 }
 
-const kinds = ["pages", "databases", "members", "versions", "assets"] as const;
+const metadataKinds = ["databases", "pageMetadata", "syncedBlocks"] as const;
+const kinds = ["pages", "databases", "members", "versions", "assets", "pageMetadata", "syncedBlocks"] as const;
+
+export type WorkspaceOwners = {
+  workspaceId: string;
+  pages: Page[];
+  databases: { pageId: string }[];
+  members: { pageId: string; databasePageId: string }[];
+};
+
+export function workspaceOwnerIndex(owners: WorkspaceOwners) {
+  const registered = distinct(owners.databases.map(({ pageId, ...other }) => {
+    requireContent(!Object.keys(other).length, "Unsupported database registration");
+    return databaseId.parse(pageId);
+  }));
+  const pages = new Map(owners.pages.map(row => [id.parse(row.id), row]));
+  const members = new Map(owners.members.map(row => [row.pageId, row]));
+  requireContent(pages.size === owners.pages.length && members.size === owners.members.length, "Duplicate owner");
+  for (const row of pages.values()) {
+    requireContent(row.kind === "database" ? registered.has(row.id) && row.database :
+      row.kind === "page" && row.database === null && !registered.has(row.id),
+      "Missing database metadata or mismatched registration");
+  }
+  for (const pageId of registered) requireContent(pages.has(pageId), "Unknown database owner");
+  for (const row of members.values()) {
+    const source = pages.get(row.pageId);
+    requireContent(source?.kind === "page" && source.parentId === null && registered.has(row.databasePageId),
+      "Invalid record membership");
+  }
+  return { registered, pages, members };
+}
+
+/** Bind local metadata to a single, consistent page/registration snapshot. */
+export function readWorkspaceMetadata(owners: WorkspaceOwners, input: unknown): WorkspaceMetadata {
+  const data = workspaceMetadata.parse(input);
+  requireContent(data.workspaceId === owners.workspaceId, "Wrong metadata workspace");
+  for (const kind of metadataKinds) normalizeRows(data[kind]);
+  const { registered, pages, members } = workspaceOwnerIndex(owners);
+  requireContent(registered.size === data.databases.length && data.databases.every(row => registered.has(row.pageId)),
+    "Missing or unregistered database metadata");
+  validateMetadata(data, pages, members);
+  return data;
+}
+
+function normalizeRows(rows: ({ id: string } | { pageId: string })[]) {
+  distinct(rows.map(key));
+  rows.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+  for (const row of rows) canonical(row, MAX_ENTITY_BYTES);
+}
 
 /** Order sets by identity, never reorder document children, views, columns or link targets. */
 export function normalizeCloudContent(input: unknown): CloudContent {
   const data = content.parse(input);
-  for (const kind of kinds) {
-    const rows = data[kind];
-    distinct(rows.map(key));
-    rows.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
-    for (const row of rows) canonical(row, MAX_ENTITY_BYTES);
-  }
+  for (const kind of kinds) normalizeRows(data[kind]);
   validateReferences(data);
   return data;
 }
