@@ -169,6 +169,21 @@ it("uses deterministic UTF-8 hashes, ignoring row and object key order but prese
   expect((await cloudManifest(content)).sha256).not.toBe(expected.sha256);
 });
 
+it("normalizes IndexedDB negative zero in current and historical cells like SQLite JSON", async () => {
+  const source = fixture();
+  source.content.members[1].values.amount = 0;
+  source.content.versions[0].record!.values.amount = 0;
+  const web = await toIndexedRows(source);
+  web.rows.members[0].values.amount = -0;
+  web.rows.versions[0].record!.values.amount = -0;
+  const stored = await persistIndexed(web.rows);
+  const read = await fromIndexedRows(stored, web.historyIds);
+  expect(stored.members[0].values.amount).toBe(-0);
+  expect(read.content).toStrictEqual(normalizeCloudContent(source.content));
+  stored.members[0].values.amount = NaN;
+  await expect(fromIndexedRows(stored, web.historyIds)).rejects.toThrow();
+});
+
 it("bounds each entity, not the whole workspace, and counts multibyte text as UTF-8", async () => {
   const { content } = fixture();
   const row = content.members[0];

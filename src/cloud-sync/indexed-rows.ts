@@ -54,16 +54,25 @@ async function verifiedAssets(content: CloudContent, blobs: ReadonlyMap<string, 
   return files;
 }
 
+// IndexedDB's structured clone preserves -0, unlike SQLite's JSON cells.
+function normalizeCells<T extends Pick<Member, "values">>(row: T): T {
+  const values = row.values;
+  if (!values || Array.isArray(values) || !Object.values(values).some(value => Object.is(value, -0))) return row;
+  const copy = { ...values };
+  for (const key of Object.keys(copy)) if (Object.is(copy[key], -0)) copy[key] = 0;
+  return { ...row, values: copy };
+}
+
 /** Read rows from a finished transaction. Never mint replacement IDs on export. */
 export async function fromIndexedRows(rows: IndexedRows, historyIds: ReadonlyMap<number, string>): Promise<CloudSnapshot> {
   const versions = rows.versions.map(({ id, database, ...rest }) => {
     const stableId = historyIds.get(id);
     if (!Number.isSafeInteger(id) || id < 1 || !stableId) throw new Error("Missing history identity");
-    return { ...rest, database: database ?? null, id: stableId };
+    return { ...rest, ...(rest.record && { record: normalizeCells(rest.record) }), database: database ?? null, id: stableId };
   });
   const blobs = new Map(rows.assets.map(({ id, blob }) => [id, blob]));
   const content = normalizeCloudContent({
-    format: CLOUD_FORMAT, pages: rows.pages, members: rows.members, versions,
+    format: CLOUD_FORMAT, pages: rows.pages, members: rows.members.map(normalizeCells), versions,
     databases: readDatabases(rows), assets: rows.assets.map(({ blob, ...metadata }) => metadata),
   });
   await verifiedAssets(content, blobs);
