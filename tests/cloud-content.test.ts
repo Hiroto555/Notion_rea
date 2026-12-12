@@ -189,6 +189,19 @@ it("checks attachment limits, references and actual bytes on both sides", async 
   expect(() => normalizeCloudContent(content)).toThrow("Missing or invalid attachment");
 });
 
+it("maps valid desktop filenames to portable names without accepting local paths", async () => {
+  const sql = await toSqliteRows(fixture());
+  const asset = sql.rows.assets[0];
+  const metadata = JSON.parse(asset.metadata);
+  asset.metadata = JSON.stringify({ ...metadata, name: "Meeting 12:30.txt" });
+  const snapshot = await fromSqliteRows(sql.rows, sql.historyIds);
+  const web = await toIndexedRows(snapshot);
+  expect(web.rows.assets[0].name).toBe("Meeting 12_30.txt");
+  expect((await fromIndexedRows(web.rows, web.historyIds)).content).toEqual(snapshot.content);
+  asset.metadata = JSON.stringify({ ...metadata, name: "/private/file.txt" });
+  await expect(fromSqliteRows(sql.rows, sql.historyIds)).rejects.toThrow();
+});
+
 it("accepts empty files but refuses non-images in the document's image field", async () => {
   const { content } = fixture();
   const file = content.assets[0];

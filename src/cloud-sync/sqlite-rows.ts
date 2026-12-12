@@ -1,6 +1,6 @@
 import { extname } from "node:path";
 import type { Asset } from "../persistence/assets";
-import type { WebAsset } from "../platform/web/attachments";
+import { safeDownloadName, type WebAsset } from "../platform/web/attachments";
 import { ATTACHMENT_MAX_BYTES } from "../shared/assets";
 import { fromIndexedRows, toIndexedRows, type CloudSnapshot, type DatabaseEntry } from "./indexed-rows";
 
@@ -20,11 +20,14 @@ export type SqliteRows = {
 
 function readFile({ id, metadata, bytes }: SqliteRows["assets"][number]): WebAsset {
   const { storageName, extension, ...file }: Asset = JSON.parse(metadata);
-  if (id !== file.id || storageName !== id || extension !== extname(file.name) ||
+  if (!file.name || file.name === "." || file.name === ".." || /[/\\\x00-\x1f]/.test(file.name) ||
+      id !== file.id || storageName !== id || extension !== extname(file.name) ||
       bytes.byteLength !== file.size || file.size > ATTACHMENT_MAX_BYTES)
     throw new Error("Invalid SQLite attachment identity");
   const mime = file.mime === "application/pdf" || file.mime === "text/plain" ? "application/octet-stream" : file.mime;
-  return { ...file, mime, blob: new Blob([bytes], { type: mime }) };
+  // The Web filename limit counts UTF-16 units; don't split a surrogate pair.
+  const name = safeDownloadName(file.name).replace(/[\uD800-\uDBFF]$/, "_");
+  return { ...file, name, mime, blob: new Blob([bytes], { type: mime }) };
 }
 
 async function writeFile({ blob, ...file }: WebAsset) {
