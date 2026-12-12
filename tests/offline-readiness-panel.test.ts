@@ -104,6 +104,21 @@ describe("WebPwaStatus", () => {
     expect(transactions.mock.calls.every(([, mode]) => mode === "readonly")).toBe(true);
   });
 
+  it("shows an empty state, not verification failure, after trashing the last live page", async () => {
+    const { db, estimate } = await fixture();
+    await transact(db, ["pages"], "readwrite", async tx => {
+      const pages = tx.objectStore("pages");
+      for (const page of await idbRequest(pages.getAll()))
+        await idbRequest(pages.put({ ...page, deletedAt: 1 }));
+    });
+    estimate.mockResolvedValue({ usage: 90, quota: 100 });
+    const html = render(await check());
+    expect(html).toContain("検証対象のページがありません");
+    expect(html).not.toMatch(/検証失敗|持ち出し準備完了/);
+    expect(html).toContain("90%以上");
+    expect(html).toContain("再検証");
+  });
+
   it("refreshes missing, mixed corruption, and repaired results without losing either list", async () => {
     const { db, file, photo } = await fixture();
     await transact(db, ["assets"], "readwrite", tx => idbRequest(tx.objectStore("assets").delete(photo.id)));

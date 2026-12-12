@@ -129,6 +129,7 @@ async function checkSavedData(workspaceId: string | null, signal: AbortSignal) {
     await verifyDatabase(db);
     const source = await transact(db, [...databaseStores, "settings"], "readonly", snapshot);
     const expected = await inventory(source, signal);
+    if (!expected.readablePageIds.size) return "empty" as const;
     const { actual, files } = await transact(db, [...databaseStores, "settings", "assets"], "readonly", async tx => {
       const actual = await snapshot(tx);
       signal.throwIfAborted();
@@ -197,7 +198,7 @@ export function OfflineReadinessPanel({ report, shellReady, retry }: {
     style={{ maxHeight: "55vh", overflowY: "auto", overflowWrap: "anywhere", lineHeight: 1.6 }}>
     <p>このブラウザに保存済みのワークスペースを検証します。未保存の変更やクラウド上のデータは対象外です。</p>
     {!report ? <p>検証中…</p> : <>
-      {result ? <>
+      {result === "empty" ? <p>検証対象のページがありません。</p> : result ? <>
         <p><strong>{!shellReady && result.ready ? "保存済みデータの検証完了" : result.label}</strong></p>
         <p>全ページ {result.counts.pages} 件（サブページ {result.counts.subpages} 件、DB {result.databases} 件、
           関連先 {result.counts.relatedPages} 件を含む）<br />DB 行 {result.rows} 件・添付 {result.counts.attachments} 件</p>
