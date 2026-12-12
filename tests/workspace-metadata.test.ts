@@ -158,7 +158,16 @@ it.each(["SQLite", "IndexedDB"])("%s: 見積を移行・再編集し、再起動
   const comments = addPageComment({}, a, "見積を確認")[a];
   expect(await session.page(a, { comments })).toBe(true);
   const block = { id: "note", name: "備考", content: "税別", updatedAt: 1 };
-  expect(await session.edit({ ...session.data, syncedBlocks: [block] })).toBe(true);
+  expect(await session.edit({ ...session.data, syncedBlocks: [{ ...block, content: "変更前" }] })).toBe(true);
+  const propagate = vi.fn();
+  session.onBlockSaved = propagate;
+  const release = f.interrupt(true);
+  expect(await session.edit({ ...session.data, syncedBlocks: [block] })).toBe(false);
+  expect(propagate).not.toHaveBeenCalled();
+  expect((await f.start(true)).data.syncedBlocks[0].content).toBe("変更前");
+  release();
+  expect(await session.retry()).toBe(true);
+  expect(propagate).toHaveBeenCalledExactlyOnceWith(block);
   const body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "改訂見積" }] }] };
   expect(await f.request({ type: "save:commit", operation: {
     operationId: crypto.randomUUID(), sessionId: "estimate", seq: 1, databasePageId: b, pageId: item.pageId,

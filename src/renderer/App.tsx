@@ -188,6 +188,7 @@ import {
   deleteSyncedBlock,
   propagateSyncedBlockToDoc,
   upsertSyncedBlock,
+  type SyncedBlock,
 } from "./synced-blocks";
 import { SyncedBlocksPanel } from "./SyncedBlocksPanel";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
@@ -1751,10 +1752,12 @@ export function App({
   }
   function handleSaveAndSyncBlock(input: { id?: string; name: string; content: string }) {
     if (composition.current) return;
-    const { blocks, saved } = upsertSyncedBlock(syncedBlocks, input);
-    const saving = metadata.edit({ ...metadata.data, syncedBlocks: blocks });
+    const { blocks } = upsertSyncedBlock(metadata.data.syncedBlocks, input);
+    void metadata.edit({ ...metadata.data, syncedBlocks: blocks });
+  }
+  metadata.onBlockSaved = (saved: SyncedBlock) => {
     let count = 0;
-    if (input.id) {
+    try {
       const activeEditor = currentEditor();
       for (const p of pageRef.current) {
         if (p.deletedAt || p.kind !== "page" || p.documentError || recordIdsRef.current.has(p.id) ||
@@ -1776,11 +1779,9 @@ export function App({
           if (next.updated) { update(p.id, { doc: next.doc }); count++; }
         }
       }
-    }
-    void saving.then(ok => {
-      if (ok) setNotice(count ? `同期ブロック「${saved.name}」を ${count} ページへ反映しました` : `同期ブロック「${saved.name}」を保存しました`);
-    });
-  }
+      setNotice(count ? `同期ブロック「${saved.name}」を ${count} ページへ反映しました` : `同期ブロック「${saved.name}」を保存しました`);
+    } catch (error) { fail(error); }
+  };
   function openLink() {
     const e = currentEditor();
     if (!e) return;
@@ -3855,7 +3856,7 @@ export function App({
               )}
               {metadata.available && <SyncedBlocksPanel
                 blocks={syncedBlocks}
-                canInsert={!!page && page.kind === "page" && !isPageLocked && !recordIds.has(page.id)}
+                canInsert={!metadata.hasUnsaved() && !!page && page.kind === "page" && !isPageLocked && !recordIds.has(page.id)}
                 onSaveAndSync={handleSaveAndSyncBlock}
                 onInsert={(block) => {
                   const ed = currentEditor();

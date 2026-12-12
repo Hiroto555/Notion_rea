@@ -21,6 +21,7 @@ export class WorkspaceMetadataSession {
   private sending?: MetadataRequest;
   private pending?: Promise<boolean>;
   data: Metadata = { databases: [], pageMetadata: [], syncedBlocks: [] };
+  onBlockSaved?: (block: Metadata["syncedBlocks"][number]) => void;
   error = "";
 
   constructor(private request: RequestTransport, private changed: () => void) {}
@@ -126,9 +127,16 @@ export class WorkspaceMetadataSession {
         }
         if (result.ok !== true || result.workspaceId !== sent.workspaceId || result.revision !== sent.revision + 1)
           throw new Error("保存結果の版を確認できません。");
+        const previous = this.committed?.syncedBlocks;
         this.revision = result.revision;
         this.committed = sent.data;
         this.sending = undefined;
+        if (previous && previous !== sent.data.syncedBlocks) {
+          const prior = new Map(previous.map(block => [block.id, block]));
+          for (const block of sent.data.syncedBlocks) {
+            if (prior.get(block.id) !== block) this.onBlockSaved?.(block);
+          }
+        }
       }
       return true;
     } catch (error) {
