@@ -85,6 +85,7 @@ describe("offline readiness", () => {
   it("never looks up denied roots, subpages, rows, relations or their files, even after revocation", () => {
     const input = fixture();
     input.inventory.readablePageIds.delete("client");
+    input.inventory.readablePageIds.delete("contact");
     const reads = [input.inventory, input.local].map(source => ({
       pages: vi.spyOn(source.pages, "get"), attachments: vi.spyOn(source.attachments, "get"),
     }));
@@ -95,6 +96,7 @@ describe("offline readiness", () => {
       for (const read of reads) {
         expect(read.pages).not.toHaveBeenCalledWith("private");
         expect(read.pages).not.toHaveBeenCalledWith("client");
+        expect(read.pages).not.toHaveBeenCalledWith("contact");
         expect(read.attachments).not.toHaveBeenCalledWith("secret");
       }
     }
