@@ -91,11 +91,11 @@ function* occurrences(
   }
 }
 
-function originalRanges(
+function matchIndexed(
   { key, changes }: ReturnType<typeof indexText>,
   parts: readonly string[],
   windowSize = Infinity,
-): SearchRange[] {
+) {
   // Matches arrive in order, so advance through the sparse map only once.
   let next = 0;
   let shift = 0;
@@ -111,7 +111,10 @@ function originalRanges(
   }
 
   const ranges: SearchRange[] = [];
+  let rank: number | undefined;
   for (const match of occurrences(key, parts)) {
+    // Rank before widening highlights to complete source graphemes.
+    rank ??= match.start > 0 ? 2 : match.end === key.length ? 0 : 1;
     const start = offset(match.start, false);
     if (ranges.length && start >= ranges[0].start + windowSize) break;
     const end = offset(match.end - 1, true);
@@ -123,7 +126,7 @@ function originalRanges(
       ranges.push({ start, end });
     }
   }
-  return ranges;
+  return rank === undefined ? null : { rank, ranges };
 }
 
 function queryParts(query: string) {
@@ -134,8 +137,8 @@ function queryParts(query: string) {
 /** Compile once for a ranked scan that can skip lower-priority fields. */
 export function compileJapaneseSearch(query: string) {
   const parts = queryParts(query);
-  return (text: string, windowSize?: number): SearchRange[] =>
-    parts && text ? originalRanges(indexText(text), parts, windowSize) : [];
+  return (text: string, windowSize?: number) =>
+    parts && text ? matchIndexed(indexText(text), parts, windowSize) : null;
 }
 
 /** A read-only snapshot of caller-authorized fields. Rebuild after edits or access changes. */
@@ -152,8 +155,8 @@ export function createJapaneseSearchIndex(
       if (!parts) return [];
       const hits: JapaneseSearchHit[] = [];
       for (const { source, indexed } of entries) {
-        const ranges = originalRanges(indexed, parts);
-        if (ranges.length) hits.push({ ...source, ranges });
+        const match = matchIndexed(indexed, parts);
+        if (match) hits.push({ ...source, ranges: match.ranges });
       }
       return hits;
     },

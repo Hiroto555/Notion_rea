@@ -35,11 +35,11 @@ function matcher(query: Query) {
 }
 
 export function searchRanges(text: string, query: Query): SearchRange[] {
-  return matcher(query)(text);
+  return matcher(query)(text)?.ranges ?? [];
 }
 
 export function containsSearchTerm(text: string, query: Query): boolean {
-  return matcher(query)(text, 1).length > 0;
+  return matcher(query)(text, 1) !== null;
 }
 
 /**
@@ -55,9 +55,10 @@ export function buildSnippet(
   query: Query,
   maxLength = SNIPPET_LENGTH,
 ): { snippet: string; ranges: SearchRange[] } | null {
-  const ranges = matcher(query)(text, maxLength);
+  const result = matcher(query)(text, maxLength);
+  if (!result) return null;
+  const { ranges } = result;
   const match = ranges[0];
-  if (!match) return null;
 
   const matchLength = Math.max(1, match.end - match.start);
   const length = Math.max(1, maxLength, matchLength);

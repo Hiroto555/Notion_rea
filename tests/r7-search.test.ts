@@ -38,6 +38,29 @@ function page(overrides: Partial<Page> & Pick<Page, "id">): Page {
 }
 
 describe("R7 ranked contextual search", () => {
+  it.each([
+    ["💻", "👩🏽‍💻", "💻用", 2],
+    ["株", "㍿", "株主", 1],
+    ["社", "㍿", "社会", 2],
+  ] as const)(
+    "ranks %s before partial grapheme matches",
+    (query, partial, prefix, at) => {
+      const results = searchPages(
+        [
+          page({ id: "partial", title: partial }),
+          page({ id: "prefix", title: prefix }),
+          page({ id: "exact", title: query }),
+        ],
+        query,
+      );
+      expect(results[0].title).toBe(query);
+      expect(results[at].title).toBe(partial);
+      expect(results[at].searchMatch?.ranges).toEqual([
+        { start: 0, end: partial.length },
+      ]);
+    },
+  );
+
   it.each(["ﾌｫﾘｵ", "フォリオ", "ふぉりお", "Ｆｏｌｉｏ"])(
     "ranks the same pages and renders original title, body and property spans for %s",
     (query) => {

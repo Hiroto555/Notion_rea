@@ -2,7 +2,6 @@ import { compileJapaneseSearch } from "../search/japanese-search";
 import { textOf, type Page } from "../shared/types";
 import {
   buildSnippet,
-  buildTitleMatch,
   type SearchMatch,
   type SearchResultPage,
 } from "../shared/search-snippet";
@@ -63,14 +62,13 @@ export function searchPages(
     if (page.deletedAt != null) return;
 
     const title = page.title ?? "";
-    const titleMatch = buildTitleMatch(title, match);
+    const titleMatch = match(title);
     if (titleMatch) {
-      const first = titleMatch.ranges[0];
       ranked.push({
         page,
         inputIndex,
-        rank: first.start > 0 ? 2 : first.end === title.length ? 0 : 1,
-        match: titleMatch,
+        rank: titleMatch.rank,
+        match: { kind: "title", snippet: title, ranges: titleMatch.ranges },
       });
       return;
     }
