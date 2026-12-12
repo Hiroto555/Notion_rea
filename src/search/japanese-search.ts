@@ -15,8 +15,8 @@ export type JapaneseSearchHit = JapaneseSearchSource & {
 
 const graphemes = new Intl.Segmenter("ja", { granularity: "grapheme" });
 
-function fold(cluster: string): string {
-  return cluster
+function fold(text: string): string {
+  return text
     .normalize("NFKC")
     .toLowerCase()
     .replace(/ς/g, "σ")
@@ -40,11 +40,17 @@ export function segmentSearchText(text: string) {
 
 function indexText(text: string) {
   const changes: OffsetChange[] = [];
-  // Ordinary page text folds one unit at a time without an offset map.
-  if (/^[\x20-\x7e\n\tぁ-ゖァ-ヺー一-鿿、。　！-～]*$/u.test(text))
-    return { key: fold(text), changes };
   let key = "";
-  for (const { segment, index } of segmentSearchText(text)) {
+  let cursor = 0;
+  let segments: Intl.Segments | undefined;
+  // Batch ordinary one-to-one runs. Look up the entire cluster around
+  // exceptions, including any preceding base joined to a combining mark.
+  const exceptions = /[^\x20-\x7e\n\tぁ-ゖァ-ヺー一-鿿、。　！-～ｦ-ﾝ]/gu;
+  for (const exception of text.matchAll(exceptions)) {
+    if (exception.index < cursor) continue;
+    segments ??= segmentSearchText(text);
+    const { segment, index } = segments.containing(exception.index)!;
+    if (cursor < index) key += fold(text.slice(cursor, index));
     const folded = fold(segment);
     // Single-unit runs need no map. Even equal-length emoji must stay whole.
     if (segment.length !== 1 || folded.length !== 1) {
@@ -56,7 +62,9 @@ function indexText(text: string) {
       });
     }
     key += folded;
+    cursor = index + segment.length;
   }
+  if (cursor < text.length) key += fold(text.slice(cursor));
   return { key, changes };
 }
 
