@@ -174,7 +174,7 @@ function NotionImportPreviewPanel({ onClose }: { onClose: () => void }) {
         {preview && (
           <>
             <details>
-              <summary>添付として扱う Markdown・CSV を指定</summary>
+              <summary tabIndex={0}>添付として扱う Markdown・CSV を指定</summary>
               <p>
                 書き出しだけでは添付か判別できません。チェックしたファイルはページや表として解析しません。
               </p>
