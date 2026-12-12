@@ -63,8 +63,7 @@ function projectBody(doc: Doc, attachment: (url: unknown, type: "image" | "file"
       case "callout": {
         // Synced blocks store the expanded body inline. The marker can span marks
         // and outlive its definition; never descend into that callout.
-        const header = children[0]?.content?.map(part => part.text).join("") ?? "";
-        if (/\[SYNC:[^\[\]]+\]$/.test(header)) return;
+        if (children.some(child => child.content?.map(part => part.text).join("").includes("[SYNC:"))) return;
         children.forEach(visit);
         return;
       }

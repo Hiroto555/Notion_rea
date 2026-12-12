@@ -134,6 +134,14 @@ it("keeps ordinary callouts with a repeat symbol but no sync marker", () => {
   expect(JSON.parse(json).blocks).toHaveLength(2);
 });
 
+it("omits an expanded block even if the legacy ID contains brackets or the header has trailing spaces", () => {
+  const content = workspace();
+  const block = buildSyncedBlockNode({ ...content.syncedBlocks[0], id: "legacy[1]" });
+  block.content![0].content![0].text += " ";
+  content.pages[0].doc.content = [block];
+  expect(JSON.parse(outputs(initialCloudState(identity, content)).json).blocks).toEqual([]);
+});
+
 it("has no fallback to raw text, cover or metadata when the whole body is private", () => {
   const content = workspace();
   const expanded = buildSyncedBlockNode(content.syncedBlocks[0]);
