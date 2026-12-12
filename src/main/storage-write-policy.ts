@@ -83,6 +83,7 @@ const REQUEST_STORAGE_ACTIONS = {
   trash: "write",
   restore: "write",
   setting: "write",
+  "workspace:metadata": "write",
   "save:commit": "write",
   "page:commit": "write",
   "database:commit": "write",

@@ -1,4 +1,3 @@
-import { rendererUiStorage } from "../shared/renderer-ui-storage";
 import type { Doc } from "../shared/types";
 
 export interface SyncedBlock {
@@ -8,7 +7,6 @@ export interface SyncedBlock {
   updatedAt: number;
 }
 
-const STORAGE_KEY = "folio.synced-blocks.v1";
 
 export function syncedBlockMarker(blockId: string): string {
   return `[SYNC:${blockId}]`;
@@ -87,25 +85,4 @@ export function deleteSyncedBlock(
   id: string,
 ): SyncedBlock[] {
   return blocks.filter((b) => b.id !== id);
-}
-
-export function loadSyncedBlocks(): SyncedBlock[] {
-  if (!rendererUiStorage()) return [];
-  try {
-    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as SyncedBlock[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveSyncedBlocks(blocks: readonly SyncedBlock[]): void {
-  if (!rendererUiStorage()) return;
-  try {
-    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(blocks));
-  } catch {
-    // ignore quota errors
-  }
 }

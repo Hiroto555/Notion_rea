@@ -356,6 +356,7 @@ it("classifies every request and enforces the read/checkpoint/write guard before
     "trash": "write",
     "restore": "write",
     "setting": "write",
+    "workspace:metadata": "write",
     "search": "read",
     "versions": "read",
     "pageSource": "read",

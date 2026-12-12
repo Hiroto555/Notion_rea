@@ -1,6 +1,3 @@
-import { rendererUiStorage } from "../shared/renderer-ui-storage";
-const STORAGE_KEY = "folio.page-tags.v1";
-
 const TAG_PALETTE = [
   "#3b82f6",
   "#10b981",
@@ -29,7 +26,7 @@ export function addTagToPage(
   pageId: string,
   rawTag: string,
 ): Record<string, string[]> {
-  const tag = normalizeTag(rawTag);
+  const tag = normalizeTag(rawTag).replace(/[\ud800-\udbff]$/, "");
   if (!tag) return { ...allTags };
   const existing = allTags[pageId] ?? [];
   if (existing.some((t) => t.toLowerCase() === tag.toLowerCase())) {
@@ -68,36 +65,4 @@ export function countTagUsage(
   return [...counts.entries()]
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-}
-
-export function loadPageTags(): Record<string, string[]> {
-  if (!rendererUiStorage()) return {};
-  try {
-    const raw = rendererUiStorage()?.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: Record<string, string[]> = {};
-    for (const [pageId, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (Array.isArray(value)) {
-        const clean = value
-          .filter((v): v is string => typeof v === "string")
-          .map(normalizeTag)
-          .filter(Boolean);
-        if (clean.length) out[pageId] = [...new Set(clean)];
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-export function savePageTags(allTags: Readonly<Record<string, string[]>>): void {
-  if (!rendererUiStorage()) return;
-  try {
-    rendererUiStorage()?.setItem(STORAGE_KEY, JSON.stringify(allTags));
-  } catch {
-    // ignore storage quota errors
-  }
 }

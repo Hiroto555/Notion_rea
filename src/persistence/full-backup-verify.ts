@@ -1,4 +1,6 @@
 import {privatePersistencePort} from "../platform/private-persistence";
+import { metadataKey, readMetadata, validateMetadata } from "../shared/workspace-metadata";
+import { databaseDataSchema } from "../shared/types";
 import {withNativeSqliteReader} from "./native-sqlite-reader";
 import { createHash } from "node:crypto";
 import {
@@ -425,7 +427,7 @@ function validateRecordRelationships(
   db: DatabaseSync,
   storeVersion: number,
   pages: Map<string, PlainObject>,
-): void {
+) {
   const names = ["record_databases", "record_memberships", "record_value_versions"];
   const present = names.filter((name) => tableExists(db, name));
   if (present.length && present.length !== names.length)
@@ -436,7 +438,7 @@ function validateRecordRelationships(
   if (present.length === names.length) validateRecordTableShapes(db, marked && parentColumn !== "NULL");
   if (!present.length) {
     if (marked) throw new Error("Incomplete or unsupported record store");
-    return;
+    return { registered: new Set<string>(), hierarchy: [] };
   }
 
   const registered = new Set<string>();
@@ -583,6 +585,7 @@ function validateRecordRelationships(
       )
         throw new Error("Invalid record trash member");
   }
+  return { registered, hierarchy };
 }
 
 function inventoryOf(
@@ -709,7 +712,13 @@ export function inspectWorkspaceSnapshot(directory: string): SnapshotInspection 
         throw new Error(`Workspace database is missing ${required}`);
 
     const pages = validatePageRelationships(db);
-    validateRecordRelationships(db, version, pages);
+    const { registered: owners, hierarchy } = validateRecordRelationships(db, version, pages);
+    const metadata = readMetadata(db.prepare("SELECT value FROM settings WHERE key=?").get(metadataKey)?.value as string | undefined);
+    if (metadata) {
+      const index = new Map(Array.from(pages, ([id, page]) =>
+        [id, { database: owners.has(id) ? databaseDataSchema.parse(page.database) : null }] as const));
+      validateMetadata(metadata.data, index, new Map(hierarchy.map(row => [row.pageId, row])));
+    }
     const registered = readAssetRegistry(db);
     const inventory = inventoryOf(db, { registeredAssets: registered.size });
     const logicalSha256 = logicalDigest(db);

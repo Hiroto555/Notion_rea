@@ -5,6 +5,7 @@ import {
   type PropertyPreviewRequest, type PropertyPreviewResult,
 } from "../../shared/property-operation";
 import { planPropertyChange } from "../../shared/property-plan";
+import { metadataKey, usedByRollup } from "../../shared/workspace-metadata";
 import { canonicalOperation, operationFingerprint } from "../../shared/save-contract";
 import { databaseDataSchema, databaseSettingsSchema, isDocument, type Page } from "../../shared/types";
 import { idbRequest, type StoreName } from "./indexeddb";
@@ -111,7 +112,12 @@ export function structuralHandlers(run: Run, withReceipt: WithReceipt) {
         if (!(error instanceof PageInputError)) throw error;
         errorText = message(error);
       }
-      return withReceipt(captured, archiveStores, propertyResult, async (tx, op, hash) => {
+      return withReceipt(captured, [...archiveStores, "settings"], propertyResult, async (tx, op, hash) => {
+        if (change.kind === "remove") {
+          const entry = await idbRequest(tx.objectStore("settings").get(metadataKey));
+          if (usedByRollup(entry?.value, databasePageId, change.propertyId))
+            refuse("この列を参照するロールアップを先に削除してください。");
+        }
         if (!prepared) refuse(errorText ?? "列変更のプレビューを確認できません。");
         const { source, preview } = prepared;
         if (!preview.ok || !preview.command) refuse(preview.issues.map((issue) => issue.message).join("\n"));

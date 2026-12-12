@@ -3,7 +3,8 @@ import { filterPaletteCommands, clampPaletteIndex, type PaletteCommand } from ".
 import { ShortcutsModal } from "./ShortcutsModal";
 import { ReadingPrefsMenu } from "./ReadingPrefsMenu";
 import { PageCoverBar } from "./PageCoverBar";
-import { loadPageCovers, savePageCovers } from "./page-covers";
+import { rendererUiStorage } from "../shared/renderer-ui-storage";
+import { WorkspaceMetadataSession } from "./workspace-metadata-session";
 import { loadLockedPageIds, saveLockedPageIds, toggleLockedPageId } from "./page-locks";
 import {
   applySearchFilters,
@@ -148,9 +149,7 @@ import {
 import { collectExpandableParentIds, filterSidebarTree } from "./sidebar-filter";
 import {
   addTagToPage,
-  loadPageTags,
   removeTagFromPage,
-  savePageTags,
 } from "./page-tags";
 import { PageTagsBar } from "./PageTagsBar";
 import {
@@ -179,9 +178,7 @@ import {
   addPageComment,
   countOpenComments,
   deletePageComment,
-  loadPageComments,
   replyToPageComment,
-  savePageComments,
   toggleResolvePageComment,
   type PageCommentsMap,
 } from "./page-comments";
@@ -189,11 +186,8 @@ import { PageCommentsPanel } from "./PageCommentsPanel";
 import {
   buildSyncedBlockNode,
   deleteSyncedBlock,
-  loadSyncedBlocks,
   propagateSyncedBlockToDoc,
-  saveSyncedBlocks,
   upsertSyncedBlock,
-  type SyncedBlock,
 } from "./synced-blocks";
 import { SyncedBlocksPanel } from "./SyncedBlocksPanel";
 import { customPageIcon, newPageTitleFocusAllowed, titleKeyMovesToBody } from "./page-writing";
@@ -292,9 +286,19 @@ export function App({
     loadReadingPreferences(),
   );
   const [recentPageIds, setRecentPageIds] = useState<string[]>([]);
-  const [pageCovers, setPageCovers] = useState<Record<string, string>>(() =>
-    loadPageCovers(),
-  );
+  const [metadata] = useState(() => new WorkspaceMetadataSession(api, () => redrawSessions(n => n + 1)));
+  const { syncedBlocks, pageMetadata } = metadata.data;
+  const { pageCovers, pageTags, pageComments } = useMemo(() => {
+    const pageCovers: Record<string, string> = Object.create(null);
+    const pageTags: Record<string, string[]> = Object.create(null);
+    const pageComments: PageCommentsMap = Object.create(null);
+    for (const { pageId, coverPreset, tags, comments } of pageMetadata) {
+      if (coverPreset) pageCovers[pageId] = coverPreset;
+      if (tags) pageTags[pageId] = tags;
+      if (comments) pageComments[pageId] = comments;
+    }
+    return { pageCovers, pageTags, pageComments };
+  }, [pageMetadata]);
   const [lockedPageIds, setLockedPageIds] = useState<Set<string>>(() =>
     loadLockedPageIds(),
   );
@@ -302,14 +306,8 @@ export function App({
   const [searchSort, setSearchSort] = useState<SearchSortMode>("relevance");
   const batchMdInputRef = useRef<HTMLInputElement>(null);
   const setPageCoverPreset = useCallback((pageId: string, coverId: string | null) => {
-    setPageCovers((prev) => {
-      const next = { ...prev };
-      if (coverId) next[pageId] = coverId;
-      else delete next[pageId];
-      savePageCovers(next);
-      return next;
-    });
-  }, []);
+    void metadata.page(pageId, { coverPreset: coverId ?? undefined });
+  }, [metadata]);
   const togglePageLock = useCallback((pageId: string) => {
     setLockedPageIds((prev) => {
       const next = toggleLockedPageId(prev, pageId);
@@ -317,32 +315,12 @@ export function App({
       return next;
     });
   }, []);
-  const [pageTags, setPageTags] = useState<Record<string, string[]>>(() =>
-    loadPageTags(),
-  );
-  const [pageComments, setPageComments] = useState<PageCommentsMap>(() =>
-    loadPageComments(),
-  );
-  const [syncedBlocks, setSyncedBlocks] = useState<SyncedBlock[]>(() =>
-    loadSyncedBlocks(),
-  );
-  const updateComments = useCallback(
-    (updater: (prev: PageCommentsMap) => PageCommentsMap) => {
-      setPageComments((prev) => {
-        const next = updater(prev);
-        savePageComments(next);
-        return next;
-      });
-    },
-    [],
-  );
-  const handleDeleteSyncedBlock = useCallback((id: string) => {
-    setSyncedBlocks((prev) => {
-      const next = deleteSyncedBlock(prev, id);
-      saveSyncedBlocks(next);
-      return next;
-    });
-  }, []);
+  function updateComments(updater: (prev: PageCommentsMap) => PageCommentsMap) {
+    if (page) void metadata.page(page.id, { comments: updater(pageComments)[page.id] });
+  }
+  function handleDeleteSyncedBlock(id: string) {
+    void metadata.edit({ ...metadata.data, syncedBlocks: deleteSyncedBlock(metadata.data.syncedBlocks, id) });
+  }
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [openTabs, setOpenTabs] = useState<string[]>(() => loadOpenTabs());
   useEffect(() => {
@@ -396,19 +374,11 @@ export function App({
     void safe(() => create(null, "page", dailyNoteTitle(), buildDailyNoteDoc()));
   }, [pages]);
   const addPageTag = useCallback((pageId: string, rawTag: string) => {
-    setPageTags((prev) => {
-      const next = addTagToPage(prev, pageId, rawTag);
-      savePageTags(next);
-      return next;
-    });
-  }, []);
+    void metadata.page(pageId, { tags: addTagToPage(pageTags, pageId, rawTag)[pageId] });
+  }, [metadata, pageTags]);
   const removePageTag = useCallback((pageId: string, tag: string) => {
-    setPageTags((prev) => {
-      const next = removeTagFromPage(prev, pageId, tag);
-      savePageTags(next);
-      return next;
-    });
-  }, []);
+    void metadata.page(pageId, { tags: removeTagFromPage(pageTags, pageId, tag)[pageId] });
+  }, [metadata, pageTags]);
   const [sidebarFilter, setSidebarFilter] = useState("");
   const [writingGoals, setWritingGoals] = useState<Record<string, number>>(() =>
     loadWritingGoals(),
@@ -514,7 +484,7 @@ export function App({
         parsePropertyNumberInput(filterDrafts.current[page.id][view.id][node.id]).kind === "incomplete")));
   }
   function hasDatabasePending() {
-    return databases.current.hasUnsaved() || databaseCreating.current ||
+    return metadata.hasUnsaved() || databases.current.hasUnsaved() || databaseCreating.current ||
       !!databaseCreation.current && databaseCreation.current.state !== "rejected" || hasFilterDrafts();
   }
   function setFilterDraft(owner: string, viewId: string, filterId: string, text: string) {
@@ -806,6 +776,15 @@ export function App({
     const state = await appApi.workspace.load();
     if (epoch !== refreshEpoch.current)
       throw new Error("古い読み込み結果を破棄しました。表示と未保存変更は保持しています。");
+    if (!metadata.hasUnsaved()) {
+      try { metadata.open(state, webFiles?.workspaceId, rendererUiStorage); }
+      catch (error) {
+        if (metadata.available) throw error;
+        // An unreadable legacy key must not prevent access to page bodies.
+        // Keep metadata editing disabled rather than committing defaults.
+        metadata.error = "ワークスペース設定を読み込めません。設定の編集を停止しています。";
+      }
+    }
     const merged = edits.current.merge(state.pages.map((page) => {
       const database = databases.current.get(page.id);
       if (database) return {...page, title: database.page.title, favorite: database.page.favorite, doc: database.page.doc, database: database.page.database,
@@ -940,7 +919,7 @@ export function App({
   }
   function flushScheduled() {
     pageScheduler.current.flushAll();
-    return Promise.all([sessions.current.flushAll(), databases.current.flushAll()]);
+    return Promise.all([sessions.current.flushAll(), databases.current.flushAll(), metadata.flush()]);
   }
   async function ensureSaved() {
     let current;
@@ -1773,8 +1752,7 @@ export function App({
   function handleSaveAndSyncBlock(input: { id?: string; name: string; content: string }) {
     if (composition.current) return;
     const { blocks, saved } = upsertSyncedBlock(syncedBlocks, input);
-    saveSyncedBlocks(blocks);
-    setSyncedBlocks(blocks);
+    const saving = metadata.edit({ ...metadata.data, syncedBlocks: blocks });
     let count = 0;
     if (input.id) {
       const activeEditor = currentEditor();
@@ -1799,7 +1777,9 @@ export function App({
         }
       }
     }
-    setNotice(count ? `同期ブロック「${saved.name}」を ${count} ページへ反映しました` : `同期ブロック「${saved.name}」を保存しました`);
+    void saving.then(ok => {
+      if (ok) setNotice(count ? `同期ブロック「${saved.name}」を ${count} ページへ反映しました` : `同期ブロック「${saved.name}」を保存しました`);
+    });
   }
   function openLink() {
     const e = currentEditor();
@@ -2341,6 +2321,7 @@ export function App({
     focusBacklink();
   }
   async function prepareWorkspaceBackup() {
+    if (!metadata.available) throw backupLocalRefusal(metadata.error);
     if (composition.current || creatingCount.current || structuralOperation.current) throw backupLocalRefusal("入力や処理を完了してからバックアップしてください。");
     await ensureSaved();
     await recoveryBarrierRef.current();
@@ -2660,7 +2641,7 @@ export function App({
       updateReadingPrefs({ font: next });
     } else if (commandId === "toggle-lock" && page) {
       togglePageLock(page.id);
-    } else if (commandId === "toggle-cover" && page && !isPageLocked) {
+    } else if (commandId === "toggle-cover" && page && !isPageLocked && metadata.available) {
       setPageCoverPreset(page.id, pageCovers[page.id] ? null : "aurora");
     } else if (commandId === "duplicate-page") {
       duplicate();
@@ -3102,7 +3083,7 @@ export function App({
                       </button>
                       <button
                         type="button"
-                        disabled={isPageLocked}
+                        disabled={isPageLocked || !metadata.available}
                         onClick={() => {
                           setPageCoverPreset(
                             page.id,
@@ -3309,6 +3290,15 @@ export function App({
             )}
           </div>
         )}
+        {metadata.error && <div className="r5-database-operation" role="alert">
+          {metadata.available ? <>
+            <span>ワークスペース設定を保存できません。入力は保持しています。{metadata.error}</span>
+            <button onClick={() => void metadata.retry()}>設定の保存を再試行</button>
+          </> : <>
+            <span>{metadata.error}</span>
+            <button onClick={() => safe(async () => { await refresh(); })}>設定の読込を再試行</button>
+          </>}
+        </div>}
         {databaseCreation.current?.state === "unknown" && !newDatabaseOpen && <div className="r5-database-operation" role="status">
           <span>{databaseCreation.current.error ?? "データベースの作成結果を確認できません。"} 名前と操作を画面内に保持しています。新しい保存は確認できていません。</span>
           <button disabled={databaseCreating.current} onClick={() => void resolveDatabaseCreation()}>作成結果を確認</button>
@@ -3545,7 +3535,7 @@ export function App({
                   />
                   <PageTagsBar
                     tags={pageTags[page.id] ?? []}
-                    locked={isPageLocked}
+                    locked={isPageLocked || !metadata.available}
                     onAddTag={(tag) => addPageTag(page.id, tag)}
                     onRemoveTag={(tag) => removePageTag(page.id, tag)}
                     onSelectTag={(tag) => {
@@ -3609,6 +3599,7 @@ export function App({
                     />
                   ) : recordDatabaseIdsRef.current.has(page.id) ? (
                     <LiveRecordDatabase
+                      metadata={metadata.available ? metadata.database(page.id) : undefined}
                       attachments={recordAttachments}
                       key={page.id + ":" + databaseEpoch}
                       pages={pagesById}
@@ -3830,7 +3821,7 @@ export function App({
                 )}
               </section>
               <BacklinksPanel groups={backlinks} onNavigate={navigateBacklink} />
-              {page && (
+              {page && metadata.available && (
                 <section className="inspector-section">
                   <PageCommentsPanel
                     comments={pageComments[page.id] ?? []}
@@ -3862,7 +3853,7 @@ export function App({
                   />
                 </section>
               )}
-              <SyncedBlocksPanel
+              {metadata.available && <SyncedBlocksPanel
                 blocks={syncedBlocks}
                 canInsert={!!page && page.kind === "page" && !isPageLocked && !recordIds.has(page.id)}
                 onSaveAndSync={handleSaveAndSyncBlock}
@@ -3873,7 +3864,7 @@ export function App({
                   setNotice(`同期ブロック「${block.name}」を挿入しました`);
                 }}
                 onDelete={handleDeleteSyncedBlock}
-              />
+              />}
               {(() => {
                 const linkedIds = new Set(backlinks.map((g) => g.pageId));
                 const unlinked = findUnlinkedMentions(page, pages, linkedIds);

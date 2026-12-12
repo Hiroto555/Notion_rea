@@ -1,4 +1,5 @@
 import type { Store } from "./store";
+import { metadataKey, purgeMetadata } from "../shared/workspace-metadata";
 import { recordParentColumn } from "./record-version";
 
 export function purgeTrash(store: Store, id?: string, expected?: {id: string; revision: number}[]): string[] {
@@ -84,6 +85,9 @@ export function purgeTrash(store: Store, id?: string, expected?: {id: string; re
     }
     if (has("record_databases")) store.db.prepare(`DELETE FROM record_databases WHERE database_page_id IN ${selection}`).run(ids);
     store.db.prepare(`DELETE FROM pages WHERE id IN ${selection}`).run(ids);
+    const raw = store.db.prepare("SELECT value FROM settings WHERE key=?").get(metadataKey)?.value as string | undefined;
+    const metadata = purgeMetadata(raw, targets);
+    if (metadata) store.db.prepare("UPDATE settings SET value=? WHERE key=?").run(metadata, metadataKey);
     return [...targets];
   });
 }

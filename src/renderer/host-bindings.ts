@@ -25,7 +25,7 @@ export interface HostServices {
   // Compatibility lane for callers not yet using a purpose API.
   readonly compatibility: { request: RequestTransport };
   readonly files: { request: RequestTransport<FileRequest> };
-  readonly webFiles?: WebFiles & { readonly previousWorkspace: string | undefined; hasUnsavedUi(): boolean };
+  readonly webFiles?: WebFiles & { readonly workspaceId: string; readonly previousWorkspace: string | undefined; hasUnsavedUi(): boolean };
   readonly recovery: {
     read(): Promise<CrashRecoveryRead>;
     write(request: RecoveryWriteRequest): Promise<unknown>;

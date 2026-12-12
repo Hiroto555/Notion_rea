@@ -9,6 +9,7 @@ import { idbRequest, openDatabase, transact, verifyDatabase, workspaceStores } f
 import { assertPage } from "./ordinary-pages";
 import { projection, preservedValues, WebRecords, type Member, type Registration } from "./record-store";
 import { isWebUiKey } from "./ui-keys";
+import { metadataKey, readMetadata, validateMetadata } from "../../shared/workspace-metadata";
 
 const format = "folio-web-full-backup";
 const backupVersion = 1;
@@ -68,7 +69,7 @@ function backupSize(blob: Blob) {
     throw new Error("この形式の Web バックアップは 256 MiB までです。元のワークスペースは変更していません。");
 }
 
-function unique<T>(rows: T[], key: (row: T) => string | number) {
+function unique<T, K extends string | number>(rows: T[], key: (row: T) => K) {
   const byKey = new Map(rows.map((row) => [key(row), row]));
   requireBackup(byKey.size === rows.length);
   return byKey;
@@ -123,7 +124,12 @@ async function validateSnapshot({ rows, assets }: BackupSnapshot) {
     requireBackup(pages.has(entry.pageId));
     if (entry.record) requireBackup(members.get(entry.pageId)?.databasePageId === entry.record.databasePageId);
   }
-  unique(keyValue.array().parse(rows.settings), (row) => row.key);
+  const settings = unique(keyValue.array().parse(rows.settings), (row) => row.key);
+  const metadata = readMetadata(settings.get(metadataKey)?.value);
+  if (metadata) {
+    for (const row of metadata.data.databases) requireBackup(owners.has(row.pageId));
+    validateMetadata(metadata.data, pages, members);
+  }
   for (const row of unique(keyValue.array().parse(rows.ui), (row) => row.key).values()) {
     requireBackup(isWebUiKey(row.key));
     JSON.parse(row.value);

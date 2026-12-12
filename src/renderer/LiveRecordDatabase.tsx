@@ -10,11 +10,13 @@ import { displayOf, visibleRecords } from '../database/database-ui';
 import { EditSessionCoordinator } from './edit-session-coordinator';
 import { DatabaseSessionCoordinator } from './database-session-coordinator';
 import { validateRecordReadSnapshot } from './record-save-coordinator';
+import type { DatabaseMetadataEditor } from './workspace-metadata-session';
 import './r5-database.css';
 
 /** The App owns settings, creation operations, record sessions and raw inputs. */
 export function LiveRecordDatabase({ databasePageId, workspace, attachments, pages, snapshotRecords, registeredDatabaseIds, onOpenRelatedItem, lifecycle, databases, sessions, numberDrafts, onNumberDraft,
-  filterInputTexts, onFilterInputTextChange, creatingRecord, onCreateRecord, onOpenRecord, onOpenProperties, onError }: {
+  filterInputTexts, onFilterInputTextChange, creatingRecord, onCreateRecord, onOpenRecord, onOpenProperties, onError, metadata }: {
+  metadata?: DatabaseMetadataEditor;
   databasePageId: string;
   workspace: WorkspaceReadPort;
   attachments: RecordAttachmentActions;
@@ -166,6 +168,7 @@ export function LiveRecordDatabase({ databasePageId, workspace, attachments, pag
     </div>}
     {error && <p role="alert">{error}</p>}
     <DatabasePresentation databasePageId={databasePageId} value={{...projection, records}} callbacks={callbacks}
+      metadata={metadata}
       controlledViewId={projection.settings.activeViewId} recordBodies={recordBodies} hideNavigation
       tableLayout={display} renderLiveTable={display.view.type === 'table' ? table : undefined}
       onOpenRelatedItem={onOpenRelatedItem}

@@ -23,6 +23,7 @@ import { purgeWebTrash } from "./purge-trash";
 import { AssetInputError, assetId, prepareAsset, requireAssetReferences, verifyAsset, type WebAsset } from "./attachments";
 import { captureWebBackup, type BackupSnapshot } from "./workspace-backup";
 import { isWebUiKey } from "./ui-keys";
+import { metadataKey, prepareMetadataSave, purgeMetadata, validateMetadata } from "../../shared/workspace-metadata";
 
 type Receipt<T> = { lane: "operation" | "recovery"; id: string; fingerprint: string; result: T };
 type Draft = { key: "current"; generation: number; snapshot: CrashRecoverySnapshot };
@@ -384,6 +385,25 @@ export async function openWebPageWorkspace(options: WebWorkspaceOptions) {
       return { pages, settings: Object.fromEntries(settings.map(({ key, value }) => [key, value])),
         ...(recordDatabaseIds.length ? { recordDatabaseIds, records: databases.flatMap(({ snapshot }) => snapshot.database.records) } : {}) };
     }),
+    "workspace:metadata": request => run([...databaseStores, "settings"], "readwrite", async tx => {
+      const settings = tx.objectStore("settings");
+      const prior = await idbRequest<Setting | undefined>(settings.get(metadataKey));
+      const repo = new WebRecords(tx);
+      const pages = new Map<string, Pick<Page, "database">>();
+      for (const id of await idbRequest(tx.objectStore("pages").getAllKeys()))
+        pages.set(String(id), { database: null });
+      if (request.data.databases.length) {
+        for (const id of await repo.ownerIds()) {
+          const page = await repo.page(id);
+          assertPage(page);
+          pages.set(id, page);
+        }
+      }
+      const members = new Map((await repo.members()).map(row => [row.pageId, row]));
+      const save = prepareMetadataSave(db.name, prior?.value, request, data => validateMetadata(data, pages, members));
+      if (save.value) await idbRequest(settings.put({ key: metadataKey, value: save.value }));
+      return save.result;
+    }),
     setting: ({ key, value }) => run(["settings"], "readwrite", async (tx) => {
       await idbRequest(tx.objectStore("settings").put({ key, value }));
       return true;
@@ -462,8 +482,14 @@ export async function openWebPageWorkspace(options: WebWorkspaceOptions) {
       if (version.database != null || version.record) refuse("対応する履歴がありません。");
       return edit(tx, old, editedPage(old, revision ?? old.revision, patch), patch, true);
     }),
-    purgeTrash: ({ id, expected }) => run(databaseWriteStores, "readwrite", async (tx) =>
-      purgeWebTrash(tx, await sortedPages(tx), id, expected)),
+    purgeTrash: ({ id, expected }) => run([...databaseWriteStores, "settings"], "readwrite", async tx => {
+      const removed = await purgeWebTrash(tx, await sortedPages(tx), id, expected);
+      const settings = tx.objectStore("settings");
+      const raw = await idbRequest<Setting | undefined>(settings.get(metadataKey));
+      const value = purgeMetadata(raw?.value, new Set(removed));
+      if (value) await idbRequest(settings.put({ key: metadataKey, value }));
+      return removed;
+    }),
     "page:commit": ({ operation }) => pageCommand(operation, true),
     "page:resolve": ({ operation }) => pageCommand(operation, false),
     "save:commit": ({ operation }) => save(operation, true),
