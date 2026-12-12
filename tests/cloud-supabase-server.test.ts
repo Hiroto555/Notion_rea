@@ -122,7 +122,7 @@ async function setup() {
     storage: { origin: provider, bucketName: "pilot", bucket, fetch: bucket.fetch },
   };
   const server = createSupabaseServer(options)!;
-  const headers = { origin, "x-folio-epoch": scope.epoch };
+  const headers = { origin, "x-folio-epoch": encodeURIComponent(scope.epoch) };
   const native = { ...headers, authorization: "Bearer " + mac.accessToken };
   const browser = { ...headers, cookie: "__Host-folio-cloud=" + cookie, "x-folio-csrf": csrf };
   const second = { ...headers, authorization: "Bearer " + bob.accessToken };
@@ -193,6 +193,20 @@ describe("invited personal pilot", () => {
     expect((await send("snapshot", { headers: get })).status).toBe(200);
     await failed(await send("commits", { method: "POST", headers: get }), 403, "forbidden");
     await failed(await send("snapshot", { headers: { ...native, "x-folio-epoch": "stale" } }), 409, "epoch_mismatch");
+  });
+
+  it.each(["世代1", " e1 ", "%20"])("preserves the exact epoch %j through Fetch headers", async epoch => {
+    const { db, mac, native, options } = await setup();
+    mac.epoch = epoch;
+    db.prepare("update workspaces set epoch=? where workspace_id='pilot'").run(epoch);
+    db.prepare("update devices set epoch=? where workspace_id='pilot'").run(epoch);
+    const handler = createSupabaseServer({ ...options, invitations: [{ ...options.invitations[0], epoch }] })!;
+    const read = (value: string) => handler(new Request(origin + root + "snapshot",
+      { headers: { ...native, "x-folio-epoch": value } }));
+    const encoded = encodeURIComponent(epoch);
+    expect(await (await read(encoded)).json()).toMatchObject({ epoch });
+    await failed(await read(encodeURIComponent(encoded)), 409, "epoch_mismatch");
+    await failed(await read("e1"), 409, "epoch_mismatch");
   });
 
   it("does not accept client identity, cross-account paths, or a swapped provider identity", async () => {

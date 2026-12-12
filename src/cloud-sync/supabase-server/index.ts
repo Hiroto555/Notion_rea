@@ -45,7 +45,8 @@ async function authorize(options: ServerOptions, invitations: Map<string, Invita
     reject("forbidden");
   const invite = invitations.get(workspaceId);
   if (!invite || invite.ownerId !== userId) reject("forbidden");
-  if (invite.epoch !== epoch || headers.get("x-folio-epoch") !== epoch) reject("epoch_mismatch");
+  // Send one canonical UTF-8 percent-encoded header; Fetch trims spaces and rejects non-ByteStrings.
+  if (invite.epoch !== epoch || headers.get("x-folio-epoch") !== encodeURIComponent(epoch)) reject("epoch_mismatch");
   const device = Object.freeze({ userId, workspaceId, epoch, deviceId });
   const db = new PrivateWorkspace(options.query, device);
   const check = async () => {
