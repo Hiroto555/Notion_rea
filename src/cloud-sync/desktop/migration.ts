@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
-import { cloudManifest, workspaceIdSchema, type WorkspaceMetadata } from "../contract";
-import { fromSqliteRows, type SqliteRows } from "../sqlite-rows";
+import { CLOUD_FORMAT, cloudManifest, normalizeCloudContent, workspaceIdSchema, type CloudContent, type WorkspaceMetadata } from "../contract";
+import type { CloudSnapshot } from "../indexed-rows";
+import { sqliteOwners } from "../sqlite-rows";
+import { convertAssets, desktopBlobs, verifyInventory } from "./attachments";
 import { checkpoint, initialize, openCopy, transaction, type DesktopMigration } from "./copy-store";
-import { generation, readSource, sourceBytes, type Frame } from "./source";
+import { generation, readSource, type Frame } from "./source";
 
 export type { DesktopMigration };
 export type DesktopCopyOptions = {
@@ -16,25 +16,27 @@ export type DesktopCopyOptions = {
   onAssetCopied?: (id: string) => void;
 };
 
-function verifyInventory(db: DatabaseSync, frame: Frame, sourcePath?: string) {
-  if (db.prepare("SELECT count(*) AS n FROM verified_assets").get()?.n !== frame.assets.length)
-    throw new Error("Incomplete attachment inventory");
-  const find = db.prepare("SELECT size, sha256, bytes FROM verified_assets WHERE id=?");
-  const assets: SqliteRows["assets"] = [];
-  for (const row of frame.assets) {
-    const { sha256, size } = JSON.parse(row.metadata);
-    const item = find.get(row.id);
-    if (!item || item.size !== size || item.sha256 !== sha256 || !(item.bytes instanceof Uint8Array) ||
-        item.bytes.byteLength !== size || createHash("sha256").update(item.bytes).digest("hex") !== sha256)
-      throw new Error("Corrupt cloud attachment");
-    if (sourcePath !== undefined) {
-      if (createHash("sha256").update(sourceBytes(sourcePath, row.id)).digest("hex") !== sha256)
-        throw new Error("Source attachment changed");
-    } else {
-      assets.push({ ...row, bytes: new Uint8Array(item.bytes) });
-    }
-  }
-  return assets;
+// Join the durable local history to the converted inventory before checking
+// references. Passing every payload to fromSqliteRows here would pin all Blobs.
+function desktopSnapshot(directory: string, frame: Frame, ids: ReadonlyMap<number, string>,
+  assets: CloudContent["assets"]): CloudSnapshot {
+  const { pages, members } = sqliteOwners(frame);
+  const { databases, pageMetadata, syncedBlocks } = frame.metadata;
+  const owners = new Map(members.map(row => [row.pageId, row.databasePageId]));
+  const values = new Map(frame.record_value_versions.map(row => [row.version_id, row.values_json]));
+  const versions = frame.versions.map(({ id, doc, database, ...row }) => {
+    const raw = values.get(id);
+    values.delete(id);
+    return {
+      ...row, id: ids.get(id), doc: JSON.parse(doc), database: database === null ? null : JSON.parse(database),
+      ...(raw !== undefined && { record: { databasePageId: owners.get(row.pageId), values: JSON.parse(raw) } }),
+    };
+  });
+  if (values.size) throw new Error("Orphan history values");
+  const content = normalizeCloudContent({
+    format: CLOUD_FORMAT, pages, members, versions, databases, pageMetadata, syncedBlocks, assets,
+  });
+  return { content, blobs: desktopBlobs(directory, assets) };
 }
 
 /** Explicit initial import only. The host keeps the original workspace selected. */
@@ -51,27 +53,15 @@ export async function migrateDesktopWorkspace(options: DesktopCopyOptions) {
       initialize(db, binding, source);
       return checkpoint(db, binding);
     });
-    const snapshot = await fromSqliteRows({
-      ...frame, assets: frame.assets.map(row => ({ ...row, bytes: sourceBytes(sourcePath, row.id) })),
-    }, historyIds);
+    const assets = await convertAssets(db, frame, manifest === null ? { path: sourcePath, onAssetCopied } : undefined);
+    const snapshot = desktopSnapshot(cloudDirectory, frame, historyIds, assets);
     const hash = (await cloudManifest(snapshot.content)).sha256;
-    if (manifest === null) {
-      const copied = db.prepare("SELECT 1 FROM verified_assets WHERE id=?");
-      const insert = db.prepare(`INSERT INTO verified_assets
-        SELECT ?,?,?,? WHERE (SELECT manifest_sha256 FROM cloud_migration) IS NULL
-        ON CONFLICT(id) DO NOTHING`);
-      for (const { id, size, sha256 } of snapshot.content.assets) {
-        if (copied.get(id)) continue;
-        const bytes = new Uint8Array(await snapshot.blobs.get(id)!.arrayBuffer());
-        if (insert.run(id, sha256, size, bytes).changes) onAssetCopied?.(id);
-      }
-    }
     // No SQLite write lock spans a promise or progress callback. Recheck both
     // sides before making the entire copy visible, including on a lost reply.
     transaction(db, false, () => {
       const current = checkpoint(db, binding);
       if (current.manifest !== null && current.manifest !== hash) throw new Error("Cloud manifest mismatch");
-      verifyInventory(db, current.frame, sourcePath);
+      verifyInventory(db, assets, sourcePath);
       if (generation(readSource(sourcePath, metadata)) !== binding.sourceGeneration)
         throw new Error("Source generation changed");
       if (current.manifest === null)
@@ -87,14 +77,11 @@ export async function migrateDesktopWorkspace(options: DesktopCopyOptions) {
 export async function readDesktopCopy(directory: string, binding: DesktopMigration) {
   const db = openCopy(directory, true);
   try {
-    const { rows, historyIds, manifest } = transaction(db, true, () => {
-      const { frame, historyIds, manifest } = checkpoint(db, binding);
-      if (!manifest) throw new Error("Incomplete cloud migration");
-      return { rows: { ...frame, assets: verifyInventory(db, frame) }, historyIds, manifest };
-    });
-    const snapshot = await fromSqliteRows(rows, historyIds);
+    const { frame, historyIds, manifest } = transaction(db, true, () => checkpoint(db, binding));
+    if (!manifest) throw new Error("Incomplete cloud migration");
+    const snapshot = desktopSnapshot(directory, frame, historyIds, await convertAssets(db, frame));
     if ((await cloudManifest(snapshot.content)).sha256 !== manifest) throw new Error("Cloud manifest mismatch");
-    return { snapshot, historyIds, metadata: rows.metadata };
+    return { snapshot, historyIds, metadata: frame.metadata };
   } finally {
     db.close();
   }

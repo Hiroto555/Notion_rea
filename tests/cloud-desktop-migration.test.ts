@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { cloudManifest, type WorkspaceMetadata } from "../src/cloud-sync/contract";
 import { migrateDesktopWorkspace, readDesktopCopy } from "../src/cloud-sync/desktop/migration";
+import { readSource, sourceBytes } from "../src/cloud-sync/desktop/source";
+import { fromSqliteRows } from "../src/cloud-sync/sqlite-rows";
 import { emptyRelationConfig } from "../src/database/relation-rollup";
 import { attachBuffer } from "../src/persistence/assets";
 import { crashRecoveryWorkspaceId } from "../src/persistence/crash-recovery-file";
@@ -39,7 +41,7 @@ function workspace() {
       for (const [id, status] of [[7, "未着手"], [42, "進行中"]] as const) {
         store.db.prepare("INSERT INTO versions(id,pageId,createdAt,title,doc) VALUES(?,?,100,?,?)")
           .run(id, record.id, record.title, JSON.stringify(record.doc));
-        store.db.prepare("INSERT INTO record_value_versions VALUES(?,?)").run(id, JSON.stringify({ status }));
+        store.db.prepare("INSERT INTO record_value_versions VALUES(?,?)").run(id, JSON.stringify({ status, file: file.url }));
       }
     });
     const metadata: WorkspaceMetadata = {
@@ -93,6 +95,11 @@ it("resumes after one durable blob, retaining equal-time value histories and lea
   expect(result.binding).toEqual(binding);
   expect(result.historyIds).toEqual(ids);
   expect(ids.get(7)).not.toBe(ids.get(42));
+  const source = readSource(options.sourcePath, options.metadata);
+  const expected = await fromSqliteRows({
+    ...source, assets: source.assets.map(row => ({ ...row, bytes: sourceBytes(options.sourcePath, row.id) })),
+  }, result.historyIds);
+  expect(result.snapshot.content).toStrictEqual(expected.content);
   const retry = await migrateDesktopWorkspace({ ...options, onAssetCopied: interrupt });
   expect(retry.historyIds).toEqual(ids);
   expect(retry.snapshot.content).toEqual(result.snapshot.content);
@@ -147,19 +154,36 @@ it("checks the source again at publication and never resumes across a mid-copy e
 });
 
 it("rejects equal-size corruption, then uses the same allocation after repair", async () => {
-  const { options, target, filePath } = workspace();
+  const { options, target, filePath, file } = workspace();
   writeFileSync(filePath, "bad");
   await expect(migrateDesktopWorkspace(options)).rejects.toThrow("破損");
   const before = pending(target);
-  expect(before.copied).toEqual([]);
+  expect(before.copied).not.toContain(file.id);
   writeFileSync(filePath, "abc");
   expect((await migrateDesktopWorkspace(options)).historyIds).toEqual(before.ids);
 });
 
+it("commits each attachment before opening the next source file", async () => {
+  const { options, target, file, empty } = workspace();
+  const [first, second] = [file.id, empty.id].sort();
+  const later = join(dirname(options.sourcePath), "assets", second);
+  const bytes = readFileSync(later);
+  rmSync(later);
+  await expect(migrateDesktopWorkspace(options)).rejects.toThrow("ENOENT");
+  const before = pending(target);
+  expect(before.copied).toEqual([first]);
+  writeFileSync(later, bytes);
+  const result = await migrateDesktopWorkspace(options);
+  expect(result.historyIds).toEqual(before.ids);
+  expect([...result.snapshot.blobs.keys()]).toEqual([first, second]);
+  expect([...result.snapshot.blobs.values()].map(blob => blob.size).sort()).toEqual([0, 3]);
+});
+
 it("rechecks completed inventory and refuses to replace corrupted bytes", async () => {
   const { options, target } = workspace();
-  const { binding } = await migrateDesktopWorkspace(options);
+  const { binding, snapshot } = await migrateDesktopWorkspace(options);
   change(target, "UPDATE verified_assets SET bytes=zeroblob(size) WHERE size>0");
+  expect(() => snapshot.blobs.get(snapshot.content.assets.find(row => row.size > 0)!.id)).toThrow("Corrupt");
   await expect(readDesktopCopy(options.cloudDirectory, binding)).rejects.toThrow("Corrupt");
   await expect(migrateDesktopWorkspace(options)).rejects.toThrow("Corrupt");
 });
