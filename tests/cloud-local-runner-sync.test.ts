@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import { IDBFactory } from "fake-indexeddb";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { openCloudDatabase } from "../src/cloud-sync/browser/destination";
+import { copyToCloud, openCloudDatabase } from "../src/cloud-sync/browser/destination";
 import type { CloudContent } from "../src/cloud-sync/contract";
-import { cloudContent, diffCloudContent, type CloudOperation } from "../src/cloud-sync/diff";
+import { cloudContent, diffCloudContent, initialCloudState, type CloudOperation } from "../src/cloud-sync/diff";
+import { toIndexedRows } from "../src/cloud-sync/indexed-rows";
 import { LocalSyncRunner, type LocalStore } from "../src/cloud-sync/local-runner";
 import { indexedLocalStore } from "../src/cloud-sync/local-runner/indexed";
 import { sqliteLocalStore } from "../src/cloud-sync/local-runner/sqlite";
@@ -23,9 +24,9 @@ function sqlite() {
 }
 
 async function indexed(factory = new IDBFactory()) {
-  const db = await openCloudDatabase(factory, "cloud");
-  onTestFinished(() => db.close());
-  return indexedLocalStore(db);
+  const store = await indexedLocalStore(factory, scope.workspaceId);
+  onTestFinished(() => store.close());
+  return store;
 }
 
 function setup() {
@@ -68,6 +69,21 @@ async function edit(runner: LocalSyncRunner, change: (data: CloudContent) => voi
 function rename(runner: LocalSyncRunner, title: string) {
   return edit(runner, data => { root(data).title = title; });
 }
+
+it("keeps a completed browser migration retryable after saving an offline branch", async () => {
+  const factory = new IDBFactory();
+  const destination = await openCloudDatabase(factory, "folio-cloud-web:" + scope.workspaceId);
+  onTestFinished(() => destination.close());
+  const { rows } = await toIndexedRows(fixture(), scope.workspaceId);
+  const binding = { workspaceId: scope.workspaceId, sourceName: "source", migrationId: "copy" };
+  const migrate = () => copyToCloud(destination, rows, binding, () => {}, new AbortController().signal);
+  const copy = await migrate();
+  const runner = new LocalSyncRunner({ ...setup().options, target: { ...target, deviceId: "web" }, store: await indexed(factory) });
+  await runner.open(initialCloudState(scope, copy.snapshot.content));
+  const saved = await rename(runner, "offline");
+  expect((await migrate()).sha256).toBe(copy.sha256);
+  expect(await runner.read()).toEqual(saved);
+});
 
 it("is inert by default and isolates the durable queue after account, device or epoch changes", async () => {
   const { options, requests, seed, open, activeDevices } = setup();
