@@ -47,15 +47,30 @@ it.each([["1.1.1.1", 4], ["2606:4700:4700::1111", 6]] as const)(
     expect(request).toHaveBeenCalledTimes(1);
     const [url, options] = request.mock.calls[0] as [URL, RequestOptions];
     expect(url.href).toBe(endpoint);
-    expect(options).toMatchObject({ method: "POST", agent: false, family, rejectUnauthorized: true });
+    expect(options).toMatchObject({ method: "POST", agent: false, rejectUnauthorized: true });
     expect(options.signal).toBeInstanceOf(AbortSignal);
     const callback = vi.fn();
     options.lookup!("hooks.example", {}, callback);
+    await new Promise<void>(resolve => process.nextTick(resolve));
     expect(callback).toHaveBeenCalledWith(null, address, family);
     expect(lookup).toHaveBeenCalledExactlyOnceWith("hooks.example", { all: true });
     expect(await postWebhook(endpoint, prepare)).toBe("unsafe");
     expect(request).toHaveBeenCalledTimes(1);
   });
+
+it("lets Node fall back from unreachable IPv6 to a checked IPv4 address without resolving again", async () => {
+  const addresses = [{ address: "2606:4700:4700::1111", family: 6 }, { address: "1.1.1.1", family: 4 }];
+  lookup.mockResolvedValueOnce(addresses);
+  await postWebhook(endpoint, prepare);
+  const options: RequestOptions = request.mock.calls[0][1];
+  expect(options.family).toBeUndefined();
+  expect(options).toMatchObject({ autoSelectFamily: true });
+  const callback = vi.fn();
+  options.lookup!("hooks.example", { all: true }, callback);
+  await new Promise<void>(resolve => process.nextTick(resolve));
+  expect(callback).toHaveBeenCalledWith(null, addresses);
+  expect(lookup).toHaveBeenCalledTimes(1);
+});
 
 it("does not perform DNS lookup for a public literal or send on permission denial", async () => {
   expect(await postWebhook("https://[2606:4700:4700::1111]/", async () => null)).toBe("denied");

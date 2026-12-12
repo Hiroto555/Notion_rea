@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type TcpNetConnectOpts } from "node:net";
 import type { signWebhook } from "./signature";
 
 const reserved = new BlockList();
@@ -37,7 +37,7 @@ export function webhookUrl(endpoint: string) {
 type Signed = ReturnType<typeof signWebhook>;
 
 // Resolve on every attempt. Keep the original hostname for TLS and Host, but
-// connect only to the checked address, without socket reuse or redirects.
+// allow connection fallback only within the checked set, without reuse or redirects.
 export async function postWebhook(endpoint: string, prepare: () => Promise<Signed | null>) {
   const url = webhookUrl(endpoint);
   const host = hostname(url);
@@ -47,14 +47,19 @@ export async function postWebhook(endpoint: string, prepare: () => Promise<Signe
   });
   const addresses = await Promise.race([isIP(host) ? [{ address: host }] : lookup(host, { all: true }), deadline]);
   if (!addresses.length || addresses.some(({ address }) => !publicAddress(address))) return "unsafe";
-  const { address } = addresses[0];
+  const pinned = addresses.map(({ address }) => ({ address, family: isIP(address) }));
+  const connect: Pick<TcpNetConnectOpts, "autoSelectFamily" | "lookup"> = {
+    autoSelectFamily: true,
+    lookup: (_host, options, callback) => {
+      if (options.all) process.nextTick(callback, null, pinned);
+      else process.nextTick(callback, null, pinned[0].address, pinned[0].family);
+    },
+  };
   const signed = await Promise.race([prepare(), deadline]);
   if (!signed) return "denied";
-  const family = isIP(address);
   return new Promise<number>((resolve, reject) => {
     const req = request(url, {
-      method: "POST", agent: false, rejectUnauthorized: true, family,
-      lookup: (_host, _options, callback) => callback(null, address, family),
+      method: "POST", agent: false, rejectUnauthorized: true, ...connect,
       headers: signed.headers, signal,
     }, response => {
       response.destroy();
