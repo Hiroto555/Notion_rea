@@ -74,6 +74,31 @@ type Client = ReturnType<typeof setup>["alice"];
 const body = (client: Client, id = "body") => nodeText(block(client.snapshot().document, id));
 
 describe("server ordered structure and stable rich-text anchors", () => {
+  it("rejects move Undo if replay would delete an image with its old parent", () => {
+    const { alice, bob } = setup("editor", {
+      type: "doc",
+      content: [
+        {
+          type: "blockquote",
+          attrs: { id: "quote" },
+          content: [
+            { type: "paragraph", attrs: { id: "empty" } },
+            { type: "image", attrs: { id: "picture", src: "folio-asset://" + "a".repeat(64) } },
+          ],
+        },
+        { type: "paragraph", attrs: { id: "title" } },
+      ],
+    });
+    alice.edit({ ...move, blockId: "picture" });
+    bob.snapshot();
+    bob.edit({ kind: "block.delete", blockId: "quote" });
+    const before = alice.snapshot();
+    expect(() => alice.undo()).toThrow("DEPENDENT_EDIT");
+    expect(bob.snapshot()).toEqual(before);
+    bob.undo();
+    expect(block(alice.undo().document, "quote").content![1].attrs!.id).toBe("picture");
+  });
+
   it.each(scenarios)("matches the hybrid evaluation for %s, including held originals", (scenario) => {
     const clients = setup();
     const { operations } = workload(scenario);

@@ -185,6 +185,14 @@ export function applyIntent(page: Page, intent: Intent): Page {
       frame = page.seed;
       for (const item of actions)
         if (item.active && item.structure) frame = structure(frame, item.structure, page.pageId);
+      if (action.structure.kind === "block.move") {
+        // Moving cannot change the scope of a later deletion, even for non-text nodes.
+        const removed = new Set(page.frame.tombstones);
+        demand(
+          frame.tombstones.length === removed.size && frame.tombstones.every((id) => removed.has(id)),
+          "DEPENDENT_EDIT",
+        );
+      }
     }
   }
   const next = project(page.seed, frame, actions);
