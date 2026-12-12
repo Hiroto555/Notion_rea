@@ -68,8 +68,13 @@ export class WebSessions {
 
   async signIn(headers: Headers, workspaceId: string, { email, password }: PasswordLogin) {
     const { key, entry } = this.#check(headers);
+    const next = await this.#auth.register(workspaceId, { email, password });
+    if (this.#entries.get(key) !== entry || entry.expiresAtMs <= Date.now()) {
+      this.#auth.retire(next);
+      throw new CloudAuthError("reauthenticate");
+    }
     this.#drop(key, entry);
-    return this.#issue(await this.#auth.register(workspaceId, { email, password }));
+    return this.#issue(next);
   }
 
   session(headers: Headers) {

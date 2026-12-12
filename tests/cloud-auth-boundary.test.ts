@@ -126,6 +126,23 @@ describe("opt-in device authority", () => {
 });
 
 describe("web session", () => {
+  it("keeps the original device and pending edits on a failed switch, but honors concurrent logout", async () => {
+    const { web, engine, mac } = setup();
+    const a = await login(web);
+    const device = await web.session(a).identity();
+    const local = new GuardedSyncQueue(queue(device, engine));
+    await expect(web.signIn(a, "other", { ...bob, password: "wrong" })).rejects.toThrow("reauthenticate");
+    expect(await web.session(a).identity()).toEqual(device);
+    expect(await local.sendNext(web.session(a))).toMatchObject({ status: 200 });
+
+    const other = await mac.signIn("other", bob);
+    const switching = web.signIn(a, "other", bob);
+    web.signOut(a);
+    await expect(switching).rejects.toThrow("reauthenticate");
+    expect(await other.listDevices()).toEqual([(await other.identity()).deviceId]);
+    expect(() => web.session(a)).toThrow("forbidden");
+  });
+
   it("uses a session cookie and separate synchronizer token, rotating both on login and switch", async () => {
     const { web, supabase } = setup();
     const signIn = vi.spyOn(supabase, "signInWithPassword");
