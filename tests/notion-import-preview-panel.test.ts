@@ -6,6 +6,7 @@ import {
   NotionImportPreviewButton,
   NotionImportReport,
   previewNotionFiles,
+  previewWithAttachment,
 } from "../src/renderer/NotionImportPreviewPanel";
 
 function exported(path: string, content: BlobPart) {
@@ -55,6 +56,23 @@ describe("Notion import preview UI", () => {
     expect(renderToStaticMarkup(createElement(NotionImportReport, { preview: next }))).toContain(
       "未再現項目はありません",
     );
+  });
+
+  it("can treat uploaded Markdown and CSV as attachments without guessing or losing bytes", async () => {
+    const initial = (await previewNotionFiles([
+      exported("親.md", "[資料](資料.csv) [説明](説明.md)"),
+      exported("資料.csv", Uint8Array.of(255)),
+      exported("説明.md", "![図](添付内.png)"),
+    ]))!;
+    expect(initial.counts).toMatchObject({ attachments: 0, links: 1, pages: 2 });
+    const csv = previewWithAttachment(initial, initial.sources[1], true)!;
+    const both = previewWithAttachment(csv, csv.sources[2], true)!;
+    expect(both.counts).toMatchObject({ attachments: 2, links: 2, pages: 1, csvRows: 0 });
+    expect(both.issues).toEqual([]);
+    expect(both.workspace.attachments[0].content).toEqual(Uint8Array.of(255));
+    const reverted = previewWithAttachment(both, both.sources[2], false)!;
+    expect(reverted.workspace).toEqual(csv.workspace);
+    expect(reverted.issues).toEqual(csv.issues);
   });
 
   it("keeps original bytes even for rejected files and never renders untrusted markup", async () => {

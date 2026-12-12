@@ -46,6 +46,17 @@ export async function previewNotionFiles(files: readonly File[], signal?: AbortS
   return previewNotionImport(entries, { enabled: true });
 }
 
+export function previewWithAttachment(
+  preview: NotionImportPreview,
+  file: NotionEntry,
+  attachment: boolean,
+) {
+  const entries = preview.sources.map((source) =>
+    source === file && !source.directory ? { ...source, attachment } : source,
+  );
+  return previewNotionImport(entries, { enabled: true });
+}
+
 export function NotionImportReport({ preview }: { preview: NotionImportPreview }) {
   const { counts, issues } = preview;
   const [visible, setVisible] = useState(50);
@@ -160,7 +171,33 @@ function NotionImportPreviewPanel({ onClose }: { onClose: () => void }) {
           {preview && `確認が完了しました。未再現項目は ${preview.issues.length} 件です。`}
         </div>
         {error && <p role="alert">{error}</p>}
-        {preview && <NotionImportReport preview={preview} />}
+        {preview && (
+          <>
+            <details>
+              <summary>添付として扱う Markdown・CSV を指定</summary>
+              <p>
+                書き出しだけでは添付か判別できません。チェックしたファイルはページや表として解析しません。
+              </p>
+              <div style={{ maxHeight: "20vh", overflow: "auto" }}>
+                {preview.sources.map((file, index) =>
+                  !file.directory && /\.(md|markdown|csv)$/i.test(file.path) ? (
+                    <label key={index} style={{ display: "block" }}>
+                      <input
+                        type="checkbox"
+                        checked={!!file.attachment}
+                        onChange={(event) =>
+                          setPreview(previewWithAttachment(preview, file, event.target.checked))
+                        }
+                      />
+                      {file.path}
+                    </label>
+                  ) : null,
+                )}
+              </div>
+            </details>
+            <NotionImportReport preview={preview} />
+          </>
+        )}
       </div>
     </DialogFrame>
   );
