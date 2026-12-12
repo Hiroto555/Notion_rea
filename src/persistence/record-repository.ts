@@ -1,4 +1,5 @@
 import { fileFits } from "../shared/limits";
+import { metadataKey, removesRollupSource } from "../shared/workspace-metadata";
 import {
   requestSchema,
   blankDoc,
@@ -355,6 +356,9 @@ export class RecordRepository {
         JSON.stringify(properties.filter((property) => property.type === "attachment").map((property) => property.id).sort());
       if (attachmentIds(database.database.properties) !== attachmentIds(settings.properties))
         throw new Error("添付列はプロパティの編集から変更してください。");
+      const metadata = this.store.db.prepare("SELECT value FROM settings WHERE key=?").get(metadataKey)?.value as string | undefined;
+      if (removesRollupSource(metadata, databasePageId, key => !settings.properties.some(p => p.id === key)))
+        throw new Error("この列を参照するロールアップを先に削除してください。");
       this.store.recordVersion(database);
       this.store.write({
         ...database,

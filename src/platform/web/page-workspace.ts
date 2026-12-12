@@ -448,7 +448,7 @@ export async function openWebPageWorkspace(options: WebWorkspaceOptions) {
     duplicate: ({ id, revision }) => lifecycle("duplicate", id, revision),
     trash: ({ id, revision }) => lifecycle("trash", id, revision),
     restore: ({ id, revision }) => lifecycle("restore", id, revision),
-    restoreVersion: ({ id, versionId, revision, databasePageId }) => run(databaseWriteStores, "readwrite", async (tx) => {
+    restoreVersion: ({ id, versionId, revision, databasePageId }) => run([...databaseWriteStores, "settings"], "readwrite", async (tx) => {
       const repo = new WebRecords(tx);
       const version = await idbRequest<WebVersion | undefined>(tx.objectStore("versions").get(versionId));
       if (!version || version.pageId !== id || !isDocument(version.doc) ||

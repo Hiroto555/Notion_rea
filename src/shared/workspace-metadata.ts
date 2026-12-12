@@ -113,9 +113,9 @@ export function validateMetadata(
   }
 }
 
-export function usedByRollup(raw: string | undefined, databaseId: string, propertyId: string) {
+export function removesRollupSource(raw: string | undefined, databaseId: string, removed: (key: string) => boolean) {
   return readMetadata(raw)?.data.databases.some(row => row.relations.rollups.some(rollup =>
-    (rollup.propertyDatabaseId ?? row.pageId) === databaseId && rollup.propertyKey === propertyId));
+    (rollup.propertyDatabaseId ?? row.pageId) === databaseId && rollup.propertyKey !== "title" && removed(rollup.propertyKey)));
 }
 
 export function purgeMetadata(raw: string | undefined, removed: Set<string>) {

@@ -12,7 +12,7 @@ import { propertyChangeRequiresBackup, propertyOperationSchema,
   type PropertyOperation, type PropertyOperationResult, type PropertyPreviewRequest,
   type PropertyPreviewResult } from "../shared/property-operation";
 import { planPropertyChange } from "../shared/property-plan";
-import { metadataKey, usedByRollup } from "../shared/workspace-metadata";
+import { metadataKey, removesRollupSource } from "../shared/workspace-metadata";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalOperation(value)).digest("hex");
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -72,7 +72,8 @@ function receipt(store: Store, operation: PropertyOperation) {
 function checkedPlan(store: Store, command: PropertyCommand) {
   if (command.change.kind === "remove") {
     const raw = store.db.prepare("SELECT value FROM settings WHERE key=?").get(metadataKey)?.value as string | undefined;
-    if (usedByRollup(raw, command.databasePageId, command.change.propertyId))
+    const { propertyId } = command.change;
+    if (removesRollupSource(raw, command.databasePageId, key => key === propertyId))
       throw new Error("この列を参照するロールアップを先に削除してください。");
   }
   const state = readState(store, command.databasePageId);

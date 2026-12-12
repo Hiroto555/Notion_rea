@@ -226,3 +226,24 @@ it.each(["SQLite", "IndexedDB"])("%s: 未応答の保存を再送しても後続
   await f.restart();
   expect((await f.start(true)).data).toEqual(empty);
 });
+
+it.each(["SQLite", "IndexedDB"])("%s: 集計対象列が消える履歴復元を変更前に拒否する", async host => {
+  const f = await fixture(host);
+  const { rows: _, ...settings } = emptyDatabase();
+  const owner = await f.request<DatabaseOperationResult>({ type: "database:commit",
+    operation: prepareDatabaseCreation("履歴", null, settings) });
+  const id = owner.page!.id;
+  await f.request({ type: "database:settings", databasePageId: id, revision: 0,
+    settings: { ...settings, properties: [...settings.properties, { id: "qty", name: "数量", type: "number" }] } });
+  const [prior] = await f.request<Version[]>({ type: "versions", id });
+  const session = await f.start();
+  expect(await session.database(id).update(row => ({ ...row, relations: {
+    relations: [{ id: "rel", name: "関連" }], links: {},
+    rollups: [{ id: "sum", name: "合計", relationColumnId: "rel", propertyKey: "qty", aggregation: "sum" }],
+  } }))).toBe(true);
+  const before = await f.load();
+  await expect(f.request({ type: "restoreVersion", id, versionId: prior.id, revision: 1 })).rejects.toThrow("ロールアップ");
+  expect(await f.load()).toEqual(before);
+  await f.restore();
+  expect((await f.start(true)).database(id).value.relations.rollups[0].propertyKey).toBe("qty");
+});
