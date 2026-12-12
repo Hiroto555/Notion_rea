@@ -8,6 +8,7 @@ import { readSource as browserSource } from "../src/cloud-sync/browser/source";
 import { readSource as desktopSource } from "../src/cloud-sync/desktop/source";
 import { openDatabase } from "../src/platform/web/indexeddb";
 import { addPageComment } from "../src/renderer/page-comments";
+import { buildSyncedBlockNode } from "../src/renderer/synced-blocks";
 import { evaluateFormula } from "../src/database/formula-engine";
 import { computeRollupValue, linkRelationRecord, unlinkRelationRecord } from "../src/database/relation-rollup";
 import { attachBuffer } from "../src/persistence/assets";
@@ -234,6 +235,32 @@ it.each(["SQLite", "IndexedDB"])("%s: 未応答の保存を再送しても後続
   session.open(before, id, () => { throw new Error("古い読込結果"); });
   await f.restart();
   expect((await f.start(true)).data).toEqual(empty);
+});
+
+it.each(["SQLite", "IndexedDB"])("%s: 初回移行の拒否後に編集した同期ブロックだけ再試行成功時に反映する", async host => {
+  const f = await fixture(host);
+  const blocks = ["a", "b"].map(id => ({ id, name: id, content: "旧", updatedAt: 1 }));
+  const page = await f.request<{ id: string }>({ type: "create", kind: "page", parentId: null, title: "見積" });
+  await f.request({ type: "update", id: page.id, revision: 0, patch: {
+    doc: { type: "doc", content: blocks.map(buildSyncedBlockNode) },
+  } });
+  let reject = true;
+  const session = new WorkspaceMetadataSession(async <T>(request: Request) =>
+    reject ? { ok: false, message: "中断" } as T : f.request<T>(request), () => {});
+  const propagate = vi.fn();
+  session.onBlockSaved = propagate;
+  session.open(await f.load(), host === "SQLite" ? undefined : "見積", () => ({
+    getItem: key => key === "folio.synced-blocks.v1" ? JSON.stringify(blocks) : null,
+  }));
+  expect(await session.flush()).toBe(false);
+  expect(session.data.syncedBlocks).toEqual(blocks);
+  const edited = { ...blocks[0], content: "改訂", updatedAt: 2 };
+  expect(await session.edit({ ...session.data, syncedBlocks: [edited, session.data.syncedBlocks[1]] })).toBe(false);
+  expect(propagate).not.toHaveBeenCalled();
+  reject = false;
+  expect(await session.retry()).toBe(true);
+  expect(propagate).toHaveBeenCalledExactlyOnceWith(edited);
+  expect((await f.start(true)).data.syncedBlocks).toEqual([edited, blocks[1]]);
 });
 
 it.each(["SQLite", "IndexedDB"])("%s: 集計対象列が消える履歴復元を変更前に拒否する", async host => {

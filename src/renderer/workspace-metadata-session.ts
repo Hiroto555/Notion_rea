@@ -56,7 +56,9 @@ export class WorkspaceMetadataSession {
     this.error = "";
     this.workspaceId = id;
     this.revision = 0;
-    this.committed = undefined;
+    // Revision zero is the legacy baseline, not yet saved in the workspace.
+    // Compare against it even when the user edits a block before migration succeeds.
+    this.committed = data;
     void this.edit(data);
   }
 
@@ -91,7 +93,7 @@ export class WorkspaceMetadataSession {
     return this.flush();
   }
 
-  hasUnsaved() { return !!this.workspaceId && this.data !== this.committed; }
+  hasUnsaved() { return !!this.workspaceId && (!this.revision || this.data !== this.committed); }
 
   retry() {
     this.error = "";
