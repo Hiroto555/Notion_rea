@@ -74,6 +74,23 @@ type Client = ReturnType<typeof setup>["alice"];
 const body = (client: Client, id = "body") => nodeText(block(client.snapshot().document, id));
 
 describe("server ordered structure and stable rich-text anchors", () => {
+  it("merges authored link marks with equivalent schema-filled defaults", () => {
+    const { alice, bob } = setup();
+    const link = block(alice.snapshot().document).content![1];
+    alice.edit({
+      kind: "insert",
+      blockId: "body",
+      offset: 6,
+      run: {
+        type: "text",
+        text: "追記",
+        marks: [{ type: "link", attrs: { href: "https://example.org/folio" } }],
+      },
+    });
+    expect(block(bob.snapshot().document).content![1]).toEqual({ ...link, text: "参追記照先" });
+    expect(alice.undo().document).toEqual(fixture().document);
+  });
+
   it("rejects move Undo if replay would delete an image with its old parent", () => {
     const { alice, bob } = setup("editor", {
       type: "doc",

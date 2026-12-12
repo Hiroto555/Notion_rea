@@ -98,8 +98,11 @@ export function prepare(page: Page, origin: Origin, request: Request): Intent {
     case "insert": {
       const { blockId, offset, run } = request;
       demand(run.type === "text" && typeof run.text === "string" && run.text.length > 0, "INVALID_RUN");
-      initialState({ type: "doc", content: [{ type: "paragraph", attrs: { id: "run" }, content: [run] }] });
-      action.change = authorChange(page.view, id, blockId, offset, offset, [run]);
+      const normalized = initialState({
+        type: "doc",
+        content: [{ type: "paragraph", attrs: { id: "run" }, content: [run] }],
+      }).document.content![0].content!;
+      action.change = authorChange(page.view, id, blockId, offset, offset, normalized);
       break;
     }
     case "replace": {
