@@ -22,7 +22,7 @@ export function previewNotionImport(
 
   for (const [path, file] of files) {
     const csv = /\.csv$/i.test(path);
-    if (!csv && !/\.(md|markdown)$/i.test(path)) {
+    if (file.attachment || (!csv && !/\.(md|markdown)$/i.test(path))) {
       attachments.push({ path, content: file.content });
       continue;
     }

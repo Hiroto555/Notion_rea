@@ -5,6 +5,8 @@ export type NotionEntry =
       path: string;
       directory?: false;
       content: string | Uint8Array;
+      /** Uploaded files can have the same suffix as exported pages/databases. */
+      attachment?: boolean;
       /** For legacy encodings such as shift_jis. A Unicode BOM takes precedence. */
       encoding?: string;
       /** Optional CSV property types by position, not by possibly duplicate name. */

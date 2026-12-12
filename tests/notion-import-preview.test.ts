@@ -83,6 +83,20 @@ describe("Notion export dry run", () => {
     ]);
   });
 
+  it("keeps uploaded CSV and Markdown attachments opaque even when linked", () => {
+    const result = preview(
+      { path: "ページ.md", content: "[元データ](元.csv) [説明](説明.md)" },
+      { path: "元.csv", content: Uint8Array.of(255), attachment: true },
+      { path: "説明.md", content: "[別](別.md)", attachment: true },
+    );
+    expect(result.issues).toEqual([]);
+    expect(result.counts).toMatchObject({ pages: 1, attachments: 2, links: 2, csvRows: 0 });
+    expect(result.workspace.pages[0].references.map((ref) => ref.target)).toEqual([
+      { kind: "attachment", path: "元.csv" },
+      { kind: "attachment", path: "説明.md" },
+    ]);
+  });
+
   it("does not count missing, malformed or external images, HTML or code examples as reproduced", () => {
     const path = "階層/メモ.md";
     const content = [
