@@ -184,6 +184,16 @@ describe("live access and revocation", () => {
     expect(engine.snapshot().generation).toBe(2);
   });
 
+  it("does not let the sole owner with a registered device leave a device-less owner in charge", () => {
+    const input = policy();
+    input.users.push({ kind: "member", userId: "backup", organization: owner, workspace: owner, deviceIds: [] });
+    const { engine, session, issue } = setup(input);
+    expect(engine.remove(session(), "admin")).toBe(false);
+    expect(engine.audit().at(-1)).toMatchObject({ action: "remove", reason: "last-owner" });
+    expect(engine.snapshot()).toEqual(input);
+    expect(issue()).not.toBeNull();
+  });
+
   it("requires a verified owner handoff, invalidates the former issuer and protects the last owner", () => {
     const { engine, session, issue, canRead } = setup();
     expect(engine.remove(session(), "admin")).toBe(false);

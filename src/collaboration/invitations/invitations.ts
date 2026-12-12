@@ -212,6 +212,10 @@ export class MemoryInvitations {
         this.#record(now, context, { action: "remove", userId, permission, reason: permission.reason });
         return false;
       }
+      if (!result.next.users.some(user => user.deviceIds.length && workspaceRights(user)?.role === "owner")) {
+        this.#record(now, context, { action: "remove", userId, reason: "last-owner" });
+        return false;
+      }
       this.#advance(result.next.users.map(user => user.userId === userId ? { ...user, deviceIds: [] } : user));
     } else {
       this.#advance(this.#index.policy.users.filter(user => user !== target));
