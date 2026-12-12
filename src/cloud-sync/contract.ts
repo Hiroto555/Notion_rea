@@ -188,6 +188,7 @@ function validateMetadata(
 
 const metadataKinds = ["databases", "pageMetadata", "syncedBlocks"] as const;
 const kinds = ["pages", "databases", "members", "versions", "assets", "pageMetadata", "syncedBlocks"] as const;
+export { kinds as cloudKinds, key as cloudId };
 
 export type WorkspaceOwners = {
   workspaceId: string;
