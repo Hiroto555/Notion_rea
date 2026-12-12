@@ -1,7 +1,7 @@
+import { compileJapaneseSearch } from "../search/japanese-search";
 import { textOf, type Page } from "../shared/types";
 import {
   buildSnippet,
-  buildTitleMatch,
   type SearchMatch,
   type SearchResultPage,
 } from "../shared/search-snippet";
@@ -42,14 +42,6 @@ function propertySources(
   return sources;
 }
 
-function titleRank(title: string, needle: string): number | null {
-  const foldedTitle = title.toLocaleLowerCase();
-  if (foldedTitle === needle) return 0;
-  if (foldedTitle.startsWith(needle)) return 1;
-  if (foldedTitle.includes(needle)) return 2;
-  return null;
-}
-
 /**
  * Read-only ranked search. Title matches win over body/property matches, and
  * equal ranks keep the caller's original page order so results are stable.
@@ -63,30 +55,26 @@ export function searchPages(
   const term = query.trim();
   if (!term) return pages.filter((page) => page.deletedAt == null);
 
-  const needle = term.toLocaleLowerCase();
+  const match = compileJapaneseSearch(term);
   const ranked: RankedResult[] = [];
 
   pages.forEach((page, inputIndex) => {
     if (page.deletedAt != null) return;
 
     const title = page.title ?? "";
-    const rank = titleRank(title, needle);
-    if (rank !== null) {
+    const titleMatch = match(title);
+    if (titleMatch) {
       ranked.push({
         page,
         inputIndex,
-        rank,
-        match: buildTitleMatch(title, term) ?? {
-          kind: "title",
-          snippet: title,
-          ranges: [],
-        },
+        rank: titleMatch.rank,
+        match: { kind: "title", snippet: title, ranges: titleMatch.ranges },
       });
       return;
     }
 
     const body = page.documentError ? "" : bodies?.get(page.id) ?? textOf(page.doc);
-    const bodyMatch = body ? buildSnippet(body, term) : null;
+    const bodyMatch = body ? buildSnippet(body, match) : null;
     if (bodyMatch) {
       ranked.push({
         page,
@@ -98,7 +86,7 @@ export function searchPages(
     }
 
     for (const source of propertySources(page, values)) {
-      const propertyMatch = buildSnippet(source.text, term);
+      const propertyMatch = buildSnippet(source.text, match);
       if (propertyMatch) {
         ranked.push({
           page,
