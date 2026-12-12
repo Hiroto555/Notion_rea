@@ -221,6 +221,12 @@ describe("Notion export dry run", () => {
     expect(result.workspace.pages.map((page) => page.title)).toEqual(["ASCII", "漢字"]);
   });
 
+  it("counts empty single-field records without inventing a row after the final newline", () => {
+    const result = preview({ path: "列.csv", content: '名前\r\n\r\n値\n\n""\r' });
+    expect(result.workspace.databases[0].rows).toEqual([[""], ["値"], [""], [""]]);
+    expect(result.counts.csvRows).toBe(4);
+  });
+
   it("preserves CSV values and positions even for duplicate, blank, unknown and live properties", () => {
     const content =
       "\uFEFF名前,合計 (Formula),関連,集計（ロールアップ）,名前,,値 [未知],担当\r\n" +

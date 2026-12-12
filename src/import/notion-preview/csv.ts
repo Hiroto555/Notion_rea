@@ -13,10 +13,6 @@ function readRows(text: string) {
   const rows: string[][] = [];
   let i = 0;
   while (i < text.length) {
-    if (text[i] === "\r" || text[i] === "\n") {
-      i++;
-      continue;
-    }
     const row: string[] = [];
     for (;;) {
       const start = i;
