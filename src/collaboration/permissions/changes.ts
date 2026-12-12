@@ -1,10 +1,17 @@
 import type { Grant, PermissionCommand, PermissionPolicy, Principal } from "./contract";
 import { canEdit, hasOwners, indexPolicy, pageRights, workspaceRights, type PolicyIndex } from "./policy";
 
+type Grants = { organization: Grant | null; workspace: Grant | null };
+
+function auditGrants({ organization, workspace }: Grants): Grants {
+  return { organization: organization && { ...organization }, workspace: workspace && { ...workspace } };
+}
+
 export type Outcome = {
   reason: "allowed" | "disabled" | "invalid" | "wrong-scope" | "stale" | "forbidden"
     | "not-accepted" | "expired" | "last-owner" | "invalid-move" | "access-change";
-  previousGrant?: Grant | null;
+  before?: Grants;
+  after?: Grants;
   changes?: { gained: number; lost: number; modified: number };
   next?: PermissionPolicy;
 };
@@ -24,7 +31,7 @@ export function changeRole(
   const nextUsers = policy.users.map(user => user === target ? updated : user);
   if (!hasOwners(nextUsers)) return { reason: "last-owner" };
   return {
-    reason: "allowed", previousGrant: target[command.scope],
+    reason: "allowed", before: auditGrants(target), after: auditGrants(updated),
     next: { ...policy, users: nextUsers, generation: policy.generation + 1 },
   };
 }

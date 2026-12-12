@@ -58,7 +58,11 @@ describe("role changes and audit", () => {
     Object.assign(policy.users[1], { organization: owner });
     const promotion = { ...roleChange, userId: "writer", grant: { ...owner } };
     const result = decide(policy, promotion);
-    expect(result.audit).toEqual({ context, command: promotion, previousGrant: editor, decision: "allow", reason: "allowed" });
+    expect(result.audit).toEqual({
+      context, command: promotion, decision: "allow", reason: "allowed",
+      before: { organization: owner, workspace: editor },
+      after: { organization: owner, workspace: owner },
+    });
     const next = result.next!;
     expect(next.generation).toBe(2);
     expect(decide(next, roleChange).audit.reason).toBe("stale");
@@ -73,6 +77,19 @@ describe("role changes and audit", () => {
     promotion.grant.role = "viewer";
     expect(result.audit.command).toMatchObject({ grant: owner });
     expect(policy.users[1]).toMatchObject({ workspace: editor });
+  });
+
+  it("records both grants when organization removal also revokes workspace commenting and editing", () => {
+    const policy = snapshot();
+    Object.assign(policy.users[1], { organization: owner });
+    const command = { ...roleChange, scope: "organization", userId: "writer" } as const;
+    const result = decide(policy, command);
+    expect(result.audit).toEqual({
+      context, command, decision: "allow", reason: "allowed",
+      before: { organization: owner, workspace: editor },
+      after: { organization: null, workspace: null },
+    });
+    expect(result.next?.users[1]).toMatchObject({ organization: null, workspace: null });
   });
 
   it("denies self-promotion, missing users, guests and generation overflow", () => {
