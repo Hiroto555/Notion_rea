@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Doc } from "../../shared/types";
 import type { Insert, Structure } from "../crdt-eval/workload";
 import { applyBlock } from "./block-commands";
@@ -65,14 +66,15 @@ function deletionWitness(page: Page, edit: Structural) {
     demand(column !== undefined && column >= 0, "COLUMN_MISSING");
     nodes = locate(document, edit.tableId).node.content!.map((row) => row.content![column]);
   } else nodes = [locate(document, edit.kind === "block.delete" ? edit.blockId : edit.rowId).node];
-  const ids: string[] = [];
+  // Keep per-character IDs outside the document's JSON node budget.
+  const witness = createHash("sha256").update(canonical(nodes));
   function visit(node: Doc) {
     const part = page.view.parts.get(String(node.attrs?.id));
-    if (part) for (const atom of part.atoms) ids.push(atom.id);
+    if (part) for (const atom of part.atoms) witness.update("\0").update(atom.id);
     else node.content?.forEach(visit);
   }
   nodes.forEach(visit);
-  return canonical({ nodes, ids });
+  return witness.digest("hex");
 }
 
 function historyTarget(page: Page, actor: string, direction: "undo" | "redo") {

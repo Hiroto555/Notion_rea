@@ -74,6 +74,21 @@ type Client = ReturnType<typeof setup>["alice"];
 const body = (client: Client, id = "body") => nodeText(block(client.snapshot().document, id));
 
 describe("server ordered structure and stable rich-text anchors", () => {
+  it("deletes and restores a long code block without counting each atom as a JSON node", () => {
+    const code = "a".repeat(100_000);
+    const { alice, bob } = setup("editor", {
+      type: "doc",
+      content: [
+        { type: "codeBlock", attrs: { id: "body" }, content: [{ type: "text", text: code }] },
+        { type: "paragraph", attrs: { id: "remaining" } },
+      ],
+    });
+    alice.edit({ kind: "block.delete", blockId: "body" });
+    expect(ids(bob.snapshot().document)).toEqual(["remaining"]);
+    alice.undo();
+    expect(body(bob)).toBe(code);
+  });
+
   it("merges authored link marks with equivalent schema-filled defaults", () => {
     const { alice, bob } = setup();
     const link = block(alice.snapshot().document).content![1];
