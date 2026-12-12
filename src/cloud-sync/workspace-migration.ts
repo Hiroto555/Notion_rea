@@ -33,6 +33,13 @@ function pageMap(source: LegacyUi, key: string) {
   return new Map(Object.entries(map));
 }
 
+function legacyTags(value: unknown) {
+  if (!Array.isArray(value)) return value;
+  // The old editor slices at 32 UTF-16 units, occasionally splitting a pair.
+  return value.map(tag => typeof tag === "string" && tag.length === 32
+    ? tag.replace(/[\ud800-\udbff]$/, "\ufffd") : tag);
+}
+
 function referencedBlocks(pages: WorkspaceOwners["pages"]) {
   const ids = new Set<string>();
   function visit(node: Doc) {
@@ -69,7 +76,7 @@ function collect(owners: WorkspaceOwners, source: LegacyUi) {
     covers.has(id) || tags.has(id) || comments.has(id) ? [{
       pageId: id,
       ...(covers.has(id) && { coverPreset: covers.get(id) }),
-      ...(tags.has(id) && { tags: tags.get(id) }),
+      ...(tags.has(id) && { tags: legacyTags(tags.get(id)) }),
       ...(comments.has(id) && { comments: comments.get(id) }),
     }] : []);
   const blocks = read(source, "folio.synced-blocks.v1", []);

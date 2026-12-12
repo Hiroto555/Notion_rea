@@ -10,6 +10,7 @@ import { openSqliteMetadata } from "../src/cloud-sync/sqlite-metadata";
 import { fromSqliteRows, sqliteOwners, toSqliteRows } from "../src/cloud-sync/sqlite-rows";
 import { migrateWorkspaceMetadata, type LegacyUi } from "../src/cloud-sync/workspace-migration";
 import { emptyRelationConfig } from "../src/database/relation-rollup";
+import { normalizeTag } from "../src/renderer/page-tags";
 import { buildSyncedBlockNode } from "../src/renderer/synced-blocks";
 import { fixture } from "./fixtures/cloud-content";
 
@@ -198,4 +199,21 @@ it("preserves cross-DB links and rollups but rejects a source belonging to anoth
 it("keeps original v1 manifests stable when the new collections are empty", async () => {
   const { pageMetadata, syncedBlocks, ...original } = fixture().content;
   expect(await cloudManifest(original)).toEqual(await cloudManifest({ ...original, pageMetadata, syncedBlocks }));
+});
+
+it("repairs only an emoji clipped at the legacy tag limit without rewriting the old map", async () => {
+  const { entries, owners, source } = legacy();
+  const store = openSqliteMetadata(":memory:");
+  try {
+    const prefix = "a".repeat(31);
+    const clipped = normalizeTag(prefix + "\u{1f600}");
+    const intact = normalizeTag("a".repeat(30) + "\u{1f600}");
+    const raw = JSON.stringify({ root: [clipped, intact] });
+    entries.set(tags, raw);
+    const data = await migrateWorkspaceMetadata(store, owners, source);
+    expect(data.pageMetadata[0].tags).toEqual([prefix + "\ufffd", intact]);
+    expect(entries.get(tags)).toBe(raw);
+  } finally {
+    store.close();
+  }
 });
