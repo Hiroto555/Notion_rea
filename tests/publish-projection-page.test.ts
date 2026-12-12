@@ -123,6 +123,17 @@ it("never expands a database's relations, rows, aggregates or attachments", () =
   expect(result.html).not.toContain("金額");
 });
 
+it("keeps ordinary callouts with a repeat symbol but no sync marker", () => {
+  const content = fixture().content;
+  content.pages[0].doc.content = [
+    { type: "callout", content: [paragraph("🔁 手順"), paragraph("もう一度試す")] },
+  ];
+  const { html, ogp, json } = outputs(initialCloudState(identity, content));
+  expect(html).toContain("<p>🔁 手順</p><p>もう一度試す</p>");
+  expect(ogp["og:description"]).toBe("🔁 手順 もう一度試す");
+  expect(JSON.parse(json).blocks).toHaveLength(2);
+});
+
 it("has no fallback to raw text, cover or metadata when the whole body is private", () => {
   const content = workspace();
   const expanded = buildSyncedBlockNode(content.syncedBlocks[0]);

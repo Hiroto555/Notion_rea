@@ -60,15 +60,14 @@ function projectBody(doc: Doc, attachment: (url: unknown, type: "image" | "file"
   function visit(node: Doc) {
     const children = node.content ?? [];
     switch (node.type) {
-      case "callout":
+      case "callout": {
         // Synced blocks store the expanded body inline. The marker can span marks
         // and outlive its definition; never descend into that callout.
-        if (children.some(child => {
-          const line = child.content?.map(part => part.text).join("") ?? "";
-          return line.includes("[SYNC:") || line.startsWith("🔁 ");
-        })) return;
+        const header = children[0]?.content?.map(part => part.text).join("") ?? "";
+        if (/\[SYNC:[^\[\]]+\]$/.test(header)) return;
         children.forEach(visit);
         return;
+      }
       case "doc":
       case "blockquote":
       case "bulletList":
