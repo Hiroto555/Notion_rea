@@ -1,7 +1,7 @@
 import { verifyAsset, type WebAsset } from "../platform/web/attachments";
 import type { Member, Registration, WebVersion } from "../platform/web/record-store";
 import type { Page } from "../shared/types";
-import { CLOUD_FORMAT, normalizeCloudContent, type CloudContent } from "./contract";
+import { CLOUD_FORMAT, normalizeCloudContent, relationConfig, type CloudContent } from "./contract";
 
 export type CloudSnapshot = {
   content: CloudContent;
@@ -32,7 +32,12 @@ function readDatabases({ databases, databaseEntries }: IndexedRows) {
   }
   const result = databases.map(({ pageId, ...other }) => {
     if (Object.keys(other).length) throw new Error("Unsupported database registration");
-    return { pageId, formulas: take(formulasKey + pageId), relations: take(relationsKey + pageId) };
+    const formulas = take(formulasKey + pageId);
+    const relations = relationConfig.parse(take(relationsKey + pageId));
+    // The editor removes the column and its rollups but leaves its link map.
+    const active = new Set(relations.relations.map(column => column.id));
+    for (const key of Object.keys(relations.links)) if (!active.has(key)) delete relations.links[key];
+    return { pageId, formulas, relations };
   });
   if (entries.size) throw new Error("Unscoped database metadata");
   return result;

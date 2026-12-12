@@ -111,6 +111,21 @@ it("detects dropped expressions and links, including a partial loss in otherwise
   expect(() => normalizeCloudContent(content)).toThrow("Missing rollup dependency");
 });
 
+it("omits links left by a deleted relation only at the local storage boundary", async () => {
+  const source = fixture();
+  const web = await toIndexedRows(source);
+  const entry = web.rows.databaseEntries.find(row => row.key.includes("relations"))!;
+  const config = JSON.parse(entry.value);
+  config.links.deleted = { parent: ["removed"] };
+  entry.value = JSON.stringify(config);
+  const converted = await fromIndexedRows(web.rows, web.historyIds);
+  expect(converted.content.databases).toEqual(source.content.databases);
+  expect(JSON.parse(entry.value)).toEqual(config);
+  delete config.links;
+  entry.value = JSON.stringify(config);
+  await expect(fromIndexedRows(web.rows, web.historyIds)).rejects.toThrow();
+});
+
 it("rejects broken hierarchy, unknown formats and device-only data", () => {
   const { content } = fixture();
   expect(() => normalizeCloudContent({ ...content, format: "folio-checkpoint/v1" })).toThrow();

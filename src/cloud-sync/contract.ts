@@ -23,17 +23,18 @@ const page = z.strictObject({
   recoveredFrom: z.strictObject({ pageId: id, recoveredAt: counter }).optional(),
 });
 const column = z.strictObject({ id, name: z.string().min(1) });
+export const relationConfig = z.strictObject({
+  relations: z.array(column),
+  links: z.record(id, z.record(id, z.array(id))),
+  rollups: z.array(column.extend({
+    relationColumnId: id, propertyKey: id, propertyDatabaseId: id.optional(),
+    aggregation: z.enum(["count", "count_unique", "sum", "avg", "min", "max", "percent_checked", "show_original"]),
+  })),
+});
 const database = z.strictObject({
   pageId: id,
   formulas: z.array(column.extend({ expression: z.string().refine(text => !!text.trim()) })),
-  relations: z.strictObject({
-    relations: z.array(column),
-    links: z.record(id, z.record(id, z.array(id))),
-    rollups: z.array(column.extend({
-      relationColumnId: id, propertyKey: id, propertyDatabaseId: id.optional(),
-      aggregation: z.enum(["count", "count_unique", "sum", "avg", "min", "max", "percent_checked", "show_original"]),
-    })),
-  }),
+  relations: relationConfig,
 });
 const member = z.strictObject({
   pageId: id, databasePageId: id, parentRecordId: id.nullable(), position: z.number().int(), values: cells,
